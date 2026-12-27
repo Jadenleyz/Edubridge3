@@ -1,0 +1,8 @@
+{
+  "name": "School Portal",
+  "description": "Secure school portal for administrators, teachers and parents: attendance, results, fees and communication.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

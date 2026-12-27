@@ -1,0 +1,67 @@
+name: Sync school URLs to Supabase
+
+# Run this after adding a school address to the ALLOWED_ORIGINS repository variable.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-url-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF || vars.SUPABASE_PROJECT_REF }}
+      ALLOWED_ORIGINS: ${{ vars.ALLOWED_ORIGINS }}
+      SITE_URL: ${{ vars.SITE_URL }}
+    steps:
+      - name: Update CORS secret and Auth redirect URLs
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in SUPABASE_ACCESS_TOKEN SUPABASE_PROJECT_REF ALLOWED_ORIGINS; do
+            if [[ -z "${!name}" ]]; then echo "::error::$name is missing"; exit 1; fi
+          done
+
+          api="https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF"
+          call() { curl --fail-with-body -sS -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" "$@"; }
+
+          # Trim spaces and trailing slashes, drop blanks and duplicates.
+          origins=$(jq -cn --arg v "$ALLOWED_ORIGINS" '$v | split("[,\n]"; "") | map(gsub("^\\s+|\\s+$"; "") | sub("/+$"; "")) | map(select(length > 0)) | unique')
+          bad=$(jq -r 'map(select(test("^(https://|http://localhost)") | not)) | join(", ")' <<<"$origins")
+          if [[ -n "$bad" ]]; then echo "::error::Addresses must start with https:// : $bad"; exit 1; fi
+
+          # 1. CORS secret used by the Edge Functions
+          call -X POST "$api/secrets" -d "$(jq -c '[{name: "ALLOWED_ORIGINS", value: join(",")}]' <<<"$origins")" >/dev/null
+
+          # Approved addresses for creating a school (replaces the list in the database).
+          hosts=$(jq -r 'map(select(startswith("https://")) | sub("^https://"; "") | ascii_downcase | select(test("^(\\*\\.)?[a-z0-9-]+(\\.[a-z0-9-]+)+$") and . != "*.vercel.app")) | unique | join(",")' <<<"$origins")
+          sql="BEGIN; DELETE FROM public.allowed_school_domains; INSERT INTO public.allowed_school_domains (domain) SELECT unnest(string_to_array('$hosts', ',')) ON CONFLICT DO NOTHING; COMMIT;"
+          call -X POST "$api/database/query" -d "$(jq -cn --arg q "$sql" '{query: $q}')" >/dev/null
+
+          # Read the list back so the log proves what was saved.
+          saved=$(call -X POST "$api/database/query" -d '{"query":"SELECT domain FROM public.allowed_school_domains ORDER BY domain"}')
+          echo "Addresses approved for new schools:"
+          jq -r '.[].domain' <<<"$saved"
+          if [[ "$(jq 'length' <<<"$saved")" == "0" ]]; then echo "::error::No addresses were saved"; exit 1; fi
+
+          # 2. Auth redirect URLs (existing entries are kept)
+          current=$(call "$api/config/auth" | jq -r '.uri_allow_list // ""')
+          merged=$(jq -rn --argjson o "$origins" --arg cur "$current" '
+            ($cur | split(",") | map(select(length > 0))) as $old
+            | ($o | map(select(. != "https://*.vercel.app")) | map(., . + "/**")) as $new
+            | ($old + $new) | unique | join(",")')
+          if jq -e 'index("https://*.vercel.app")' <<<"$origins" >/dev/null; then
+            echo "::warning::https://*.vercel.app was not added to redirect URLs (it would allow anyone's Vercel site). List each school address."
+          fi
+
+          body=$(jq -cn --arg list "$merged" --arg site "${SITE_URL%/}" '{uri_allow_list: $list} + (if $site != "" then {site_url: $site} else {} end)')
+          call -X PATCH "$api/config/auth" -d "$body" >/dev/null
+
+          echo "Redirect URLs now:"
+          tr ',' '\n' <<<"$merged"

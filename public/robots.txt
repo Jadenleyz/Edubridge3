@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Allow: /admissions
+Allow: /portal
+Disallow: /setup
+Disallow: /platform
+
+Sitemap: /sitemap.xml

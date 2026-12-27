@@ -1,0 +1,192 @@
+import React, { Suspense, lazy, useMemo, useState } from 'react';
+import {
+  Award,
+  BookOpen,
+  BookText,
+  CalendarCheck,
+  CalendarDays,
+  Clock,
+  CreditCard,
+  FileSpreadsheet,
+  GraduationCap,
+  LayoutDashboard,
+  ListChecks,
+  MessageSquare,
+  Settings,
+  ShieldCheck,
+  UserCheck,
+  UserPlus,
+  Users,
+} from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import { useSetupGuideData } from '../../hooks/useSetupGuideData';
+import { AppShell, type NavItem } from '../layout/AppShell';
+import { ProductTour } from '../help/ProductTour';
+import { CommandLauncher } from '../shared/CommandLauncher';
+import { useHashTab } from '../../hooks/useHashTab';
+import { setSearchHandoff } from '../../lib/searchHandoff';
+import { SkeletonRows } from '../ui/Primitives';
+import { SetupGuideSheet } from './SetupChecklist';
+
+const AcademicManagement = lazy(() =>
+  import('./AcademicManagement').then((m) => ({ default: m.AcademicManagement }))
+);
+const AdmissionApplicationsModule = lazy(() =>
+  import('./AdmissionApplicationsModule').then((m) => ({ default: m.AdmissionApplicationsModule }))
+);
+const AdminOverview = lazy(() =>
+  import('./AdminOverview').then((m) => ({ default: m.AdminOverview }))
+);
+const AdminReportsModule = lazy(() =>
+  import('./AdminReportsModule').then((m) => ({ default: m.AdminReportsModule }))
+);
+const AttendanceManagement = lazy(() =>
+  import('./AttendanceManagement').then((m) => ({ default: m.AttendanceManagement }))
+);
+const ClassManagement = lazy(() =>
+  import('./ClassManagement').then((m) => ({ default: m.ClassManagement }))
+);
+const FeesPaymentsManagement = lazy(() =>
+  import('./FeesPaymentsManagement').then((m) => ({ default: m.FeesPaymentsManagement }))
+);
+const LessonPlansReview = lazy(() =>
+  import('./LessonPlansReview').then((m) => ({ default: m.LessonPlansReview }))
+);
+const ParentDirectoryModule = lazy(() =>
+  import('./ParentDirectoryModule').then((m) => ({ default: m.ParentDirectoryModule }))
+);
+const SchoolSettingsModule = lazy(() =>
+  import('./SchoolSettingsModule').then((m) => ({ default: m.SchoolSettingsModule }))
+);
+const StudentManagement = lazy(() =>
+  import('./StudentManagement').then((m) => ({ default: m.StudentManagement }))
+);
+const TeacherManagement = lazy(() =>
+  import('./TeacherManagement').then((m) => ({ default: m.TeacherManagement }))
+);
+const UsersAndApprovalsModule = lazy(() =>
+  import('./UsersAndApprovalsModule').then((m) => ({ default: m.UsersAndApprovalsModule }))
+);
+const CalendarModule = lazy(() =>
+  import('../shared/CalendarModule').then((m) => ({ default: m.CalendarModule }))
+);
+const CommunicationModule = lazy(() =>
+  import('../shared/CommunicationModule').then((m) => ({ default: m.CommunicationModule }))
+);
+const TimetableModule = lazy(() =>
+  import('../shared/TimetableModule').then((m) => ({ default: m.TimetableModule }))
+);
+
+const ADMIN_NAV: NavItem[] = [
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'Home' },
+  { id: 'admissions', label: 'Admissions', icon: UserPlus, group: 'People' },
+  { id: 'students', label: 'Students', icon: GraduationCap, group: 'People' },
+  { id: 'teachers', label: 'Teachers', icon: Users, group: 'People' },
+  { id: 'parents', label: 'Parents', icon: UserCheck, group: 'People' },
+  { id: 'approvals', label: 'User Access', icon: ShieldCheck, group: 'More' },
+  { id: 'classes', label: 'Classes', icon: BookOpen, group: 'Academics' },
+  { id: 'timetable', label: 'Timetable', icon: Clock, group: 'More' },
+  { id: 'attendance', label: 'Attendance', icon: CalendarCheck, group: 'Academics' },
+  { id: 'academics', label: 'Academics & Exams', icon: Award, group: 'Academics' },
+  { id: 'lessons', label: 'Lesson Plans', icon: BookText, group: 'Academics' },
+  { id: 'reports', label: 'Reports', icon: FileSpreadsheet, group: 'More' },
+  { id: 'fees', label: 'Fees & Payments', icon: CreditCard, group: 'Finance' },
+  { id: 'communication', label: 'Messages', icon: MessageSquare, group: 'More' },
+  { id: 'calendar', label: 'Calendar', icon: CalendarDays, group: 'More' },
+  { id: 'settings', label: 'School Settings', icon: Settings, group: 'More' },
+];
+
+const ADMIN_TAB_IDS = ADMIN_NAV.map((i) => i.id);
+
+// Quick-access tabs for phones; everything else is under "More".
+const ADMIN_BOTTOM_TABS: NavItem[] = ADMIN_NAV.filter((i) =>
+  ['overview', 'students', 'attendance', 'fees'].includes(i.id)
+).map((i) => (i.id === 'fees' ? { ...i, label: 'Fees' } : i));
+
+export function AdminDashboard() {
+  const { activeMembership } = useAuth();
+  const [activeTab, setActiveTab] = useHashTab(ADMIN_TAB_IDS);
+  const setupGuide = useSetupGuideData();
+  const [guideSheetOpen, setGuideSheetOpen] = useState(false);
+
+  const navItems = useMemo<NavItem[]>(() => {
+    const done = setupGuide.progress?.doneCount ?? 0;
+    const total = setupGuide.progress?.totalCount ?? 0;
+    const badge = total > 0 ? `${done}/${total}` : undefined;
+    const setupItem: NavItem = {
+      id: 'setup-guide',
+      label: 'Setup guide',
+      icon: ListChecks,
+      group: 'Home',
+      badge,
+      onClick: () => setGuideSheetOpen(true),
+    };
+    if (!setupGuide.progress || setupGuide.progress.allComplete) return ADMIN_NAV;
+    return [ADMIN_NAV[0], setupItem, ...ADMIN_NAV.slice(1)];
+  }, [setupGuide.progress?.doneCount, setupGuide.progress?.totalCount, setupGuide.progress?.allComplete]);
+
+  const roleLabel =
+    activeMembership?.role === 'super_admin'
+      ? 'Head Administrator'
+      : activeMembership?.role === 'sub_admin'
+      ? 'Sub-Administrator'
+      : 'School Administrator';
+
+  return (
+    <AppShell
+      navItems={navItems}
+      mobileBottomTabs={ADMIN_BOTTOM_TABS}
+      headerExtra={<CommandLauncher role="admin" onNavigate={setActiveTab} />}
+      activeTab={activeTab}
+      onSelectTab={setActiveTab}
+      roleLabel={roleLabel}
+      helpRole="admin"
+    >
+      <Suspense fallback={<SkeletonRows rows={6} cols={4} />}>
+        {activeTab === 'overview' && (
+          <AdminOverview
+            onNavigate={setActiveTab}
+            guide={setupGuide}
+            onOpenSetupGuide={() => setGuideSheetOpen(true)}
+          />
+        )}
+        {activeTab === 'admissions' && <AdmissionApplicationsModule />}
+        {activeTab === 'students' && (
+          <StudentManagement
+            onViewFees={(student) => {
+              setSearchHandoff({ tab: 'fees', query: student.admission_number });
+              setActiveTab('fees');
+            }}
+          />
+        )}
+        {activeTab === 'teachers' && <TeacherManagement />}
+        {activeTab === 'parents' && <ParentDirectoryModule />}
+        {activeTab === 'approvals' && <UsersAndApprovalsModule />}
+        {activeTab === 'classes' && <ClassManagement />}
+        {activeTab === 'timetable' && <TimetableModule mode="admin" />}
+        {activeTab === 'attendance' && <AttendanceManagement />}
+        {activeTab === 'fees' && <FeesPaymentsManagement />}
+        {activeTab === 'academics' && <AcademicManagement onNavigate={setActiveTab} />}
+        {activeTab === 'lessons' && <LessonPlansReview />}
+        {activeTab === 'communication' && <CommunicationModule allowAnnouncements />}
+        {activeTab === 'calendar' && <CalendarModule canManage />}
+        {activeTab === 'reports' && <AdminReportsModule />}
+        {activeTab === 'settings' && <SchoolSettingsModule />}
+      </Suspense>
+
+      {!setupGuide.progress?.allComplete && (
+        <SetupGuideSheet
+        open={guideSheetOpen}
+        onClose={() => setGuideSheetOpen(false)}
+        guide={setupGuide}
+        onNavigate={(tab) => {
+          setGuideSheetOpen(false);
+          setActiveTab(tab);
+        }}
+      />
+      )}
+
+      <ProductTour role="admin" onNavigate={setActiveTab} />
+    </AppShell>
+  );
+}

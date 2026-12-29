@@ -1,5 +1,5 @@
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Award,
   CalendarCheck,
@@ -38,6 +38,7 @@ import {
   sharePdfOnWhatsApp,
 } from '../../lib/sharePdf';
 import { requireSupabase } from '../../lib/supabase';
+import { buildParentToday, splitUnpaidFees, type ParentTodayItem } from '../../lib/today';
 import type {
   Announcement,
   Assignment,
@@ -58,6 +59,7 @@ import { CalendarModule } from '../shared/CalendarModule';
 import { CommandLauncher } from '../shared/CommandLauncher';
 import { CommunicationModule } from '../shared/CommunicationModule';
 import { TimetableModule } from '../shared/TimetableModule';
+import { TodayList } from '../shared/TodayList';
 import { AddChildPanel, BulkAddChildrenModal } from './AddChildPanel';
 import { BankTransferModal } from './BankTransferModal';
 import { FamilyAcademics, FamilyAttendance, FamilyFees, FamilyOverview, type FamilyData } from './FamilyViews';
@@ -74,6 +76,7 @@ import {
 import { useToast } from '../ui/Toast';
 import { ExportButton } from '../ui/ExportButton';
 import { ProductTour } from '../help/ProductTour';
+import { triggerReplayTour } from '../../lib/tours';
 
 const PARENT_NAV: NavItem[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'Home' },
@@ -86,6 +89,9 @@ const PARENT_NAV: NavItem[] = [
   { id: 'communication', label: 'Messages', icon: MessageSquare, group: 'Updates' },
   { id: 'calendar', label: 'Calendar', icon: CalendarDays, group: 'Updates' },
 ];
+
+/** With one child there is nothing to switch between. */
+const SINGLE_CHILD_HIDDEN_STEPS = ['child-switcher'];
 
 const PARENT_TAB_IDS = PARENT_NAV.map((i) => i.id);
 
@@ -118,6 +124,11 @@ export function ParentDashboard() {
   const [submissions, setSubmissions] = useState<AssignmentSubmission[]>([]);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [family, setFamily] = useState<FamilyData | null>(null);
+  const [familyFailed, setFamilyFailed] = useState(false);
+  /** The child whose details are on screen; until it matches, the Today list is still loading. */
+  const [detailsChildId, setDetailsChildId] = useState<string | null>(null);
+  const [detailsFailed, setDetailsFailed] = useState(false);
+  const [openedResultIds, setOpenedResultIds] = useState<ReadonlySet<string>>(new Set());
 
   const [viewReport, setViewReport] = useState<{ card: ReportCard; scores: StudentScore[] } | null>(null);
   const [receiptPayment, setReceiptPayment] = useState<PaymentRecord | null>(null);
@@ -362,7 +373,10 @@ export function ParentDashboard() {
     setAssignments(snapshot.assignments);
     setSubmissions(snapshot.submissions);
     setAnnouncements(snapshot.announcements);
-    setCached(detailKey, snapshot);
+    setDetailsChildId(child.id);
+    const failed = [attRes, rcRes, scRes, feeRes, payRes, hwRes, subRes].some((res) => 'error' in res && res.error);
+    setDetailsFailed(failed);
+    if (!failed) setCached(detailKey, snapshot);
   }, [activeSchool, children, selectedChildId]);
 
   useEffect(() => {
@@ -384,7 +398,8 @@ export function ParentDashboard() {
     }
     const ids = children.map((c) => c.id);
     const sb = requireSupabase();
-    const [attRes, rcRes, scRes, feeRes, payRes, proofRes] = await Promise.all([
+    const classIds = [...new Set(children.map((c) => c.current_class_id).filter((id): id is string => Boolean(id)))];
+    const [attRes, rcRes, scRes, feeRes, payRes, proofRes, hwRes, subRes] = await Promise.all([
       sb
         .from('attendance')
         .select('*')
@@ -414,7 +429,21 @@ export function ParentDashboard() {
         .in('student_id', ids)
         .order('created_at', { ascending: false })
         .then((res) => res, () => ({ data: [] })),
+      sb
+        .from('assignments')
+        .select('*, subject:subjects(name)')
+        .in('class_id', classIds)
+        .eq('status', 'published')
+        .order('due_date', { ascending: false })
+        .limit(100),
+      sb
+        .from('assignment_submissions')
+        .select('*')
+        .in('student_id', ids)
+        .order('submitted_at', { ascending: false })
+        .limit(500),
     ]);
+    setFamilyFailed([attRes, rcRes, scRes, feeRes, payRes, hwRes, subRes].some((res) => res.error));
     setFamily({
       attendance: (attRes.data as AttendanceRecord[]) || [],
       reportCards: (rcRes.data as ReportCard[]) || [],
@@ -422,6 +451,8 @@ export function ParentDashboard() {
       fees: sortInvoicesDefault((feeRes.data as StudentFee[]) || []),
       payments: (payRes.data as PaymentRecord[]) || [],
       proofs: ((proofRes as { data?: PaymentProof[] | null }).data as PaymentProof[]) || [],
+      assignments: (hwRes.data as Assignment[]) || [],
+      submissions: (subRes.data as AssignmentSubmission[]) || [],
     });
   }, [activeSchool, children]);
 
@@ -495,6 +526,95 @@ export function ParentDashboard() {
   };
 
   const activeChild = children.find((c) => c.id === selectedChildId) || null;
+
+  const openedResultsKey =
+    activeSchool && user ? `edubridge:opened-results:${activeSchool.id}:${user.id}` : '';
+  useEffect(() => {
+    if (!openedResultsKey) return;
+    try {
+      setOpenedResultIds(new Set(JSON.parse(localStorage.getItem(openedResultsKey) || '[]') as string[]));
+    } catch {
+      setOpenedResultIds(new Set());
+    }
+  }, [openedResultsKey]);
+
+  const viewedCardId = viewReport?.card.id;
+  useEffect(() => {
+    if (!viewedCardId || !openedResultsKey) return;
+    setOpenedResultIds((prev) => {
+      if (prev.has(viewedCardId)) return prev;
+      const next = [...prev, viewedCardId].slice(-100);
+      try {
+        localStorage.setItem(openedResultsKey, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return new Set(next);
+    });
+  }, [openedResultsKey, viewedCardId]);
+
+  const todayFees = isAll ? family?.fees : fees;
+  const todayProofs = isAll ? family?.proofs : paymentProofs;
+  const todayReady = isAll ? family !== null : detailsChildId === selectedChildId;
+  const todayItems = useMemo<ParentTodayItem[]>(() => {
+    if (!todayReady) return [];
+    return buildParentToday({
+      now: new Date(),
+      children: isAll ? children : children.filter((c) => c.id === selectedChildId),
+      fees: todayFees || [],
+      proofs: todayProofs || [],
+      reportCards: (isAll ? family?.reportCards : reportCards) || [],
+      attendance: (isAll ? family?.attendance : attendance) || [],
+      assignments: (isAll ? family?.assignments : assignments) || [],
+      submissions: (isAll ? family?.submissions : submissions) || [],
+      unreadMessages: unreadMessagesCount,
+      openedResultIds,
+      formatMoney: (amount) => formatNaira(amount, symbol),
+    });
+  }, [
+    assignments,
+    attendance,
+    children,
+    family,
+    isAll,
+    openedResultIds,
+    reportCards,
+    selectedChildId,
+    submissions,
+    symbol,
+    todayFees,
+    todayProofs,
+    todayReady,
+    unreadMessagesCount,
+  ]);
+
+  const openTodayItem = (item: ParentTodayItem) => {
+    // Without online payment there is one way to pay, so go straight to it.
+    if (item.key === 'fees' && !onlinePaymentsEnabled) {
+      const batch = splitUnpaidFees(todayFees || [], todayProofs || []).payable.map((f) => ({
+        ...f,
+        student: children.find((c) => c.id === f.student_id) || f.student,
+      }));
+      if (batch.length > 0) {
+        setBankTransferBatch(batch);
+        setBankTransferFee(batch[0]);
+        return;
+      }
+    }
+    if (item.reportCardId) {
+      const card = ((isAll ? family?.reportCards : reportCards) || []).find((c) => c.id === item.reportCardId);
+      const cardScores = ((isAll ? family?.scores : scores) || []).filter(
+        (s) => s.examination_id === card?.examination_id && s.student_id === card?.student_id
+      );
+      if (card) {
+        setViewReport({ card, scores: cardScores });
+        return;
+      }
+    }
+    if (item.childId) selectChild(item.childId);
+    setActiveTab(item.tab);
+  };
+
   const presentOrLate = attendance.filter(
     (a) => a.status === 'present' || a.status === 'late' || a.status === 'excused'
   ).length;
@@ -711,7 +831,10 @@ export function ParentDashboard() {
               </div>
               <button
                 type="button"
-                onClick={dismissParentWelcome}
+                onClick={() => {
+                  dismissParentWelcome();
+                  triggerReplayTour();
+                }}
                 className="min-h-[40px] shrink-0 rounded-lg bg-emerald-700 px-3.5 text-xs font-semibold text-white hover:bg-emerald-800"
               >
                 Start quick tour
@@ -760,40 +883,15 @@ export function ParentDashboard() {
             })}
           </div>
 
-          {activeTab === 'overview' &&
-            (() => {
-              const list = (isAll ? family?.fees : fees) || [];
-              const proofs = (isAll ? family?.proofs : paymentProofs) || [];
-              const unpaid = list.filter((f) => f.status !== 'waived' && Number(f.amount_due) > Number(f.amount_paid));
-              if (!unpaid.length) return null;
-              const payable = unpaid.filter((f) => !proofs.some((p) => p.student_fee_id === f.id && p.status === 'pending'));
-              const total = unpaid.reduce((n, f) => n + Number(f.amount_due) - Number(f.amount_paid), 0);
-              const next = payable[0];
-              const payNow = payable.reduce((n, f) => n + Number(f.amount_due) - Number(f.amount_paid), 0);
-              const withNames = payable.map((f) => ({ ...f, student: children.find((c) => c.id === f.student_id) || f.student }));
-              return (
-                <section className="mb-4 rounded-2xl border border-red-200 bg-white p-4">
-                  <p className="text-xs font-semibold text-slate-600">Unpaid balance</p>
-                  <p className="text-xl font-bold text-red-700 tabular-nums">{formatNaira(total, symbol)}</p>
-                  {next ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setBankTransferBatch(withNames);
-                          setBankTransferFee(withNames[0]);
-                        }}
-                        className="mt-3 min-h-[44px] w-full rounded-lg bg-brand text-sm font-semibold text-white"
-                      >
-                        {payable.length > 1 ? 'Pay all' : 'Pay'} by bank transfer · {formatNaira(payNow, symbol)}
-                      </button>
-                    </>
-                  ) : (
-                    <p className="text-xs text-amber-800">Your payment proof is awaiting confirmation.</p>
-                  )}
-                </section>
-              );
-            })()}
+          {activeTab === 'overview' && (
+            <TodayList
+              items={todayItems}
+              loading={!todayReady}
+              failed={isAll ? familyFailed : detailsFailed}
+              onRetry={() => void (isAll ? loadFamily() : loadChildDetails())}
+              onSelect={openTodayItem}
+            />
+          )}
 
           {activeTab === 'overview' && activeChild && (
             <div>
@@ -1649,7 +1747,8 @@ export function ParentDashboard() {
 
       <ProductTour
         role="parent"
-        autoStart={!loading && (children.length > 0 ? parentWelcomeDismissed : pendingLinkCount > 0)}
+        autoStart={!loading && activeTab === 'overview' && children.length > 0 && parentWelcomeDismissed}
+        hiddenStepIds={children.length > 1 ? undefined : SINGLE_CHILD_HIDDEN_STEPS}
         onNavigate={setActiveTab}
       />
     </AppShell>

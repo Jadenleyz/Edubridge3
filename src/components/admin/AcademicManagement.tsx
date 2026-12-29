@@ -647,24 +647,13 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
     setSaving(true);
     try {
       const sb = requireSupabase();
-      await sb.from('academic_sessions').update({ is_current: false }).eq('school_id', activeSchool.id);
-      const { data: newSess, error } = await sb
-        .from('academic_sessions')
-        .insert({
-          school_id: activeSchool.id,
-          name: sessName.trim(),
-          start_date: sessStart,
-          end_date: sessEnd,
-          is_current: true,
-        })
-        .select()
-        .single();
-      if (error) throw error;
-      await sb.from('terms').insert([
-        { school_id: activeSchool.id, session_id: newSess.id, name: 'First Term', term_order: 1, start_date: sessStart, end_date: sessEnd, is_current: true },
-        { school_id: activeSchool.id, session_id: newSess.id, name: 'Second Term', term_order: 2, start_date: sessStart, end_date: sessEnd, is_current: false },
-        { school_id: activeSchool.id, session_id: newSess.id, name: 'Third Term', term_order: 3, start_date: sessStart, end_date: sessEnd, is_current: false },
-      ]);
+      const { error } = await sb.rpc('create_academic_session', {
+        p_school_id: activeSchool.id,
+        p_name: sessName.trim(),
+        p_start_date: sessStart,
+        p_end_date: sessEnd,
+      });
+      if (error) throw new Error(error.message);
       notify('success', 'Academic session created', `${sessName} with 3 Nigerian terms provisioned.`);
       setSessionModal(false);
       await loadBase();
@@ -678,12 +667,16 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
 
   const handleSwitchCurrentTerm = async (term: Term) => {
     if (!activeSchool) return;
-    const sb = requireSupabase();
-    await sb.from('terms').update({ is_current: false }).eq('school_id', activeSchool.id);
-    await sb.from('terms').update({ is_current: true }).eq('id', term.id);
-    notify('success', 'Active term updated', term.name);
-    await loadBase();
-    await refreshWorkspace();
+    try {
+      const sb = requireSupabase();
+      const { error } = await sb.rpc('set_current_term', { p_term_id: term.id });
+      if (error) throw new Error(error.message);
+      notify('success', 'Active term updated', term.name);
+      await loadBase();
+      await refreshWorkspace();
+    } catch (err) {
+      notify('error', 'Could not change the current term', err instanceof Error ? err.message : undefined);
+    }
   };
 
   const downloadReportCardPdf = async (rc: ReportCard) => {

@@ -18,6 +18,8 @@ import { fetchAllRows } from '../../lib/fetchAll';
 import { formatNaira } from '../../lib/formatters';
 import { requireSupabase } from '../../lib/supabase';
 import { ActionMenu, ActionMenuItem, ErrorState, PageHeader, SkeletonCards, StatCard } from '../ui/Primitives';
+import type { AttentionItem } from '../../lib/attention';
+import { TodayList } from '../shared/TodayList';
 import { SetupChecklist } from './SetupChecklist';
 
 const OverviewCharts = lazy(() =>
@@ -63,10 +65,16 @@ export function AdminOverview({
   onNavigate,
   guide,
   onOpenSetupGuide,
+  setupGuideShown,
+  today,
+  onOpenReminder,
 }: {
   onNavigate: (tab: string) => void;
   guide: SetupGuideData;
   onOpenSetupGuide: () => void;
+  setupGuideShown: boolean;
+  today: { reminders: AttentionItem[]; loaded: boolean; failed: boolean; refresh: () => Promise<void> };
+  onOpenReminder: (item: AttentionItem) => void;
 }) {
   const { activeSchool, settings, currentTerm } = useAuth();
   const [loading, setLoading] = useState(true);
@@ -349,7 +357,20 @@ export function AdminOverview({
         }
       />
 
-      <SetupChecklist guide={guide} onNavigate={onNavigate} onOpenFullGuide={onOpenSetupGuide} />
+      {setupGuideShown && (
+        <SetupChecklist guide={guide} onNavigate={onNavigate} onOpenFullGuide={onOpenSetupGuide} />
+      )}
+      <TodayList
+        items={today.reminders}
+        loading={!today.loaded && !today.failed}
+        failed={today.failed}
+        onRetry={() => void today.refresh()}
+        onSelect={onOpenReminder}
+      />
+      {/* Once setup is done this suggests one routine task, so it only shows when nothing is waiting. */}
+      {!setupGuideShown && today.loaded && today.reminders.length === 0 && (
+        <SetupChecklist guide={guide} onNavigate={onNavigate} onOpenFullGuide={onOpenSetupGuide} />
+      )}
 
       {error && (
         <div className="mb-6">

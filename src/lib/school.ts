@@ -1,4 +1,5 @@
 import type { School } from '../types/database';
+import { sanitizeSiteConfig, type SiteConfig } from './siteConfig';
 
 const read = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
@@ -33,9 +34,12 @@ export interface PublicSchoolIdentity {
   exams: string;
   termCount: number;
   onboardingCompleted: boolean;
+  site: SiteConfig;
 }
 
 export interface SchoolProgrammeInfo {
+  key: LevelKey;
+  classes: string[];
   title: string;
   levels: string;
   start: string;
@@ -106,6 +110,7 @@ export function getEnvFallbackIdentity(): PublicSchoolIdentity {
     exams: envExams,
     termCount: 3,
     onboardingCompleted: false,
+    site: sanitizeSiteConfig(null),
   };
 }
 
@@ -148,6 +153,7 @@ export function loadCachedSchoolIdentity(
         typeof parsed.termCount === 'number' && parsed.termCount >= 1 && parsed.termCount <= 3
           ? parsed.termCount
           : 3,
+      site: sanitizeSiteConfig(parsed.site),
     };
   } catch {
     return null;
@@ -198,6 +204,7 @@ export function identityFromSchoolRow(school: Partial<School> & { short_name?: s
         ? school.term_count
         : 3,
     onboardingCompleted: Boolean(school.onboarding_completed),
+    site: sanitizeSiteConfig(school.site_config),
   };
 }
 
@@ -303,6 +310,8 @@ export function deriveSchoolMeta(identity: Pick<PublicSchoolIdentity, 'levels' |
 
   const infoMap: Record<LevelKey, SchoolProgrammeInfo> = {
     nursery: {
+      key: 'nursery',
+      classes: LEVEL_CLASSES.nursery,
       title: 'Nursery',
       levels: 'Nursery 1 – 3',
       start: 'Nursery 1',
@@ -311,6 +320,8 @@ export function deriveSchoolMeta(identity: Pick<PublicSchoolIdentity, 'levels' |
       text: 'A warm, play-based start that builds early language, number skills and confidence.',
     },
     primary: {
+      key: 'primary',
+      classes: LEVEL_CLASSES.primary,
       title: 'Primary School',
       levels: 'Primary 1 – 6',
       start: 'Primary 1',
@@ -319,6 +330,8 @@ export function deriveSchoolMeta(identity: Pick<PublicSchoolIdentity, 'levels' |
       text: 'A strong foundation in literacy, numeracy and curiosity, delivered by teachers who know every pupil by name.',
     },
     jss: {
+      key: 'jss',
+      classes: LEVEL_CLASSES.jss,
       title: 'Junior Secondary',
       levels: 'JSS 1 – 3',
       start: 'JSS 1',
@@ -327,6 +340,8 @@ export function deriveSchoolMeta(identity: Pick<PublicSchoolIdentity, 'levels' |
       text: 'A broad, balanced curriculum that builds study habits and prepares students for the senior years.',
     },
     sss: {
+      key: 'sss',
+      classes: LEVEL_CLASSES.sss,
       title: 'Senior Secondary',
       levels: 'SSS 1 – 3',
       start: 'SSS 1',

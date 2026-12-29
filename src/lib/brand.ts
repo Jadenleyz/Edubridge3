@@ -9,6 +9,7 @@ import {
   CORNER_STYLES,
   DEFAULT_THEME,
   FONT_PAIRINGS,
+  contrastRatio,
   loadCachedTheme,
   normalizeHex,
   sanitizeThemeConfig,
@@ -39,6 +40,11 @@ export function applyThemeConfig(raw?: Partial<SchoolThemeConfig> | null): Schoo
 
   root.style.setProperty('--brand', cfg.brand_primary);
   root.style.setProperty('--accent', cfg.brand_accent);
+  // Whichever text colour is easiest to read on an accent-coloured button.
+  const onAccent = [cfg.brand_primary, '#FFFFFF', '#111827'].reduce((best, c) =>
+    contrastRatio(c, cfg.brand_accent) > contrastRatio(best, cfg.brand_accent) ? c : best
+  );
+  root.style.setProperty('--on-accent', contrastRatio(cfg.brand_primary, cfg.brand_accent) >= 4.5 ? cfg.brand_primary : onAccent);
   root.style.setProperty('--theme-font-display', fonts.display);
   root.style.setProperty('--theme-font-sans', fonts.body);
   root.style.setProperty('--theme-radius-md', corners.radiusMd);

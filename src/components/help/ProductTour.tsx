@@ -1,124 +1,152 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, MousePointerClick, PartyPopper, X } from 'lucide-react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, CheckCircle2, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { requireSupabase } from '../../lib/supabase';
-import { ROLE_TOURS, TOUR_KEYS, type TourRole, type TourStep } from '../../lib/tours';
+import { useToast } from '../ui/Toast';
+import { getTourSteps, TOUR_KEYS, type TourRole, type TourStep } from '../../lib/tours';
 
-function isVisibleTarget(target: string): HTMLElement | null {
+const NO_HIDDEN_STEPS: readonly string[] = [];
+/** Space the card needs below a highlighted control before it moves above it. */
+const CARD_ROOM = 260;
+
+function findVisibleTarget(target: string): HTMLElement | null {
   if (typeof document === 'undefined') return null;
   const nodes = Array.from(document.querySelectorAll<HTMLElement>(`[data-tour="${target}"]`));
-  for (const el of nodes) {
-    const rect = el.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) return el;
-  }
-  return null;
+  return (
+    nodes.find((el) => {
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    }) || null
+  );
+}
+
+/** Finds the step's control. On phones, pages outside the bottom bar are reached through "More". */
+function resolveTarget(target: string): { el: HTMLElement; viaMore: boolean } | null {
+  const direct = findVisibleTarget(target);
+  if (direct) return { el: direct, viaMore: false };
+  if (!target.startsWith('nav-')) return null;
+  const more = findVisibleTarget('mobile-more');
+  return more ? { el: more, viaMore: true } : null;
 }
 
 /**
- * In-house lightweight spotlight + detailed multi-step guided tour.
- * Keeps every applicable step even on phones where sidebar nav items are collapsed into More/Menu.
- * Persists completion/skip in public.user_tours (falls back to localStorage).
+ * Short spotlight tour of the pages each role needs first.
+ * Completing or declining it is saved in public.user_tours (with a localStorage copy).
+ * "Continue later" is saved on this device only, and is offered again on the next visit.
  */
 export function ProductTour({
   role,
   isFormTeacher = false,
+  hiddenStepIds = NO_HIDDEN_STEPS,
   autoStart = true,
   onNavigate,
-  onFinished,
 }: {
   role: TourRole;
   isFormTeacher?: boolean;
+  /** Steps that do not apply to this person, e.g. choosing between children with only one child. */
+  hiddenStepIds?: readonly string[];
   autoStart?: boolean;
-  onNavigate?: (tab: string) => void;
-  onFinished?: () => void;
+  onNavigate: (tab: string) => void;
 }) {
   const { user, activeSchool } = useAuth();
+  const { notify } = useToast();
+  const userId = user?.id;
+  const schoolId = activeSchool?.id;
   const tourKey = TOUR_KEYS[role];
-  const fallbackKey = `edubridge:tour:${activeSchool?.id || 'default'}:${user?.id || 'anon'}:${tourKey}`;
+  const fallbackKey = `edubridge:tour:${schoolId || 'default'}:${userId || 'anon'}:${tourKey}`;
+  const pausedKey = `${fallbackKey}:paused`;
 
   const [open, setOpen] = useState(false);
   const [allDone, setAllDone] = useState(false);
-  const [touchStartX, setTouchStartX] = useState<number | null>(null);
+  const [resumeOffer, setResumeOffer] = useState<string | null>(null);
   const [stepIndex, setStepIndex] = useState(0);
   const [activeSteps, setActiveSteps] = useState<TourStep[]>([]);
   const [targetRect, setTargetRect] = useState<DOMRect | null>(null);
-  const [isMobile, setIsMobile] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth < 640
-  );
+  const [viaMore, setViaMore] = useState(false);
+  const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const touchStartX = useRef<number | null>(null);
+  /** The tour this page load has already started or offered, so a data refresh cannot restart it. */
+  const handledKeyRef = useRef<string | null>(null);
 
-  const allCandidateSteps = useMemo(
-    () =>
-      ROLE_TOURS[role].filter((step) => {
-        if (step.onlyIfFormTeacher && !isFormTeacher) return false;
-        return true;
-      }),
-    [isFormTeacher, role]
+  const hiddenKey = hiddenStepIds.join(',');
+  const candidateSteps = useMemo(
+    () => getTourSteps(role, { isFormTeacher, hiddenStepIds: hiddenKey.split(',') }),
+    [hiddenKey, isFormTeacher, role]
   );
+
+  const readPaused = useCallback((): string | null => {
+    try {
+      return localStorage.getItem(pausedKey);
+    } catch {
+      return null;
+    }
+  }, [pausedKey]);
 
   const persistStatus = useCallback(
     async (status: 'completed' | 'skipped') => {
       try {
         localStorage.setItem(fallbackKey, status);
+        localStorage.removeItem(pausedKey);
       } catch {
         // ignore storage error
       }
-      if (!user || !activeSchool) return;
+      if (!userId || !schoolId) return;
       try {
-        const sb = requireSupabase();
-        await sb.from('user_tours').upsert(
-          {
-            user_id: user.id,
-            school_id: activeSchool.id,
-            tour_key: tourKey,
-            status,
-          },
-          { onConflict: 'user_id,school_id,tour_key' }
-        );
+        await requireSupabase()
+          .from('user_tours')
+          .upsert(
+            { user_id: userId, school_id: schoolId, tour_key: tourKey, status },
+            { onConflict: 'user_id,school_id,tour_key' }
+          );
       } catch {
         // Keep local fallback if table not migrated yet
       }
     },
-    [activeSchool, fallbackKey, tourKey, user]
+    [fallbackKey, pausedKey, schoolId, tourKey, userId]
   );
 
-  const startTour = useCallback(() => {
-    // Always run every applicable step for the role (never collapse to 1 step when sidebar is hidden).
-    setActiveSteps(allCandidateSteps);
-    setStepIndex(0);
-    setAllDone(false);
-    setOpen(true);
-  }, [allCandidateSteps]);
+  const startTour = useCallback(
+    (fromStepId?: string | null) => {
+      if (candidateSteps.length === 0) return;
+      handledKeyRef.current = fallbackKey;
+      const from = fromStepId ? candidateSteps.findIndex((step) => step.id === fromStepId) : 0;
+      setActiveSteps(candidateSteps);
+      setStepIndex(Math.max(0, from));
+      setAllDone(false);
+      setResumeOffer(null);
+      setOpen(true);
+    },
+    [candidateSteps, fallbackKey]
+  );
 
-  // Listen for Help Center "Replay tour" events
+  // Started from the Help Center or a welcome card. Carries on from a paused step.
   useEffect(() => {
-    const onReplay = () => startTour();
+    const onReplay = () => startTour(readPaused());
     window.addEventListener('edubridge:replay-tour', onReplay);
     return () => window.removeEventListener('edubridge:replay-tour', onReplay);
-  }, [startTour]);
+  }, [readPaused, startTour]);
 
-  // Check prefers-reduced-motion and viewport size
   useEffect(() => {
-    if (typeof window === 'undefined') return;
     const onResize = () => setIsMobile(window.innerWidth < 640);
     window.addEventListener('resize', onResize);
     const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const onChange = (e: MediaQueryListEvent) => setPrefersReducedMotion(e.matches);
     if (mq) {
       setPrefersReducedMotion(mq.matches);
-      const onChange = (e: MediaQueryListEvent) => setPrefersReducedMotion(e.matches);
       mq.addEventListener?.('change', onChange);
-      return () => {
-        window.removeEventListener('resize', onResize);
-        mq.removeEventListener?.('change', onChange);
-      };
     }
-    return () => window.removeEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      mq?.removeEventListener?.('change', onChange);
+    };
   }, []);
 
   // Auto-start once per user, school, and role
   useEffect(() => {
-    if (!autoStart || !user || !activeSchool) return;
+    if (!autoStart || !userId || !schoolId || handledKeyRef.current === fallbackKey) return;
     let cancelled = false;
+    let timer: number | undefined;
     (async () => {
       try {
         const local = localStorage.getItem(fallbackKey);
@@ -128,15 +156,13 @@ export function ProductTour({
       }
 
       try {
-        const sb = requireSupabase();
-        const { data, error } = await sb
+        const { data, error } = await requireSupabase()
           .from('user_tours')
           .select('status')
-          .eq('user_id', user.id)
-          .eq('school_id', activeSchool.id)
+          .eq('user_id', userId)
+          .eq('school_id', schoolId)
           .eq('tour_key', tourKey)
           .maybeSingle();
-
         if (cancelled) return;
         if (!error && data && (data.status === 'completed' || data.status === 'skipped')) {
           try {
@@ -149,47 +175,54 @@ export function ProductTour({
       } catch {
         // Table may not exist yet — fall back to starting once locally
       }
+      if (cancelled) return;
 
-      if (!cancelled) {
-        window.setTimeout(() => {
-          if (!cancelled) startTour();
-        }, 450);
-      }
+      const paused = readPaused();
+      timer = window.setTimeout(() => {
+        // The person may have started it themselves in the meantime.
+        if (handledKeyRef.current === fallbackKey) return;
+        if (paused && candidateSteps.some((step) => step.id === paused)) {
+          handledKeyRef.current = fallbackKey;
+          setResumeOffer(paused);
+        } else {
+          startTour();
+        }
+      }, 450);
     })();
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [activeSchool, autoStart, fallbackKey, startTour, tourKey, user]);
+  }, [autoStart, candidateSteps, fallbackKey, readPaused, schoolId, startTour, tourKey, userId]);
 
-  const currentStep = activeSteps[stepIndex];
+  const currentStep = activeSteps[stepIndex] as TourStep | undefined;
 
-  // Keep spotlight aligned with current target (gracefully null if element is hidden on this screen size)
+  // Keep the spotlight on the current target
   useLayoutEffect(() => {
-    if (!open || !currentStep) {
+    if (!open || allDone || !currentStep) {
       setTargetRect(null);
       return;
     }
 
     const measure = () => {
-      // On phones the menu item is hidden, so point at the button that opens the menu.
-      const el =
-        isVisibleTarget(currentStep.target) ||
-        (currentStep.target.startsWith('nav-') ? isVisibleTarget('mobile-menu') || isVisibleTarget('mobile-more') : null);
-      if (!el) {
-        setTargetRect(null);
-        return;
+      const found = resolveTarget(currentStep.target);
+      setViaMore(Boolean(found?.viaMore));
+      setTargetRect(found ? found.el.getBoundingClientRect() : null);
+    };
+    const reveal = () => {
+      const el = resolveTarget(currentStep.target)?.el;
+      if (el) {
+        // A page section is brought to the top, clear of the header and of the card below it.
+        const isSection = !currentStep.target.startsWith('nav-');
+        el.style.scrollMarginTop = isSection ? '76px' : '';
+        el.scrollIntoView({ block: isSection ? 'start' : 'nearest', inline: 'nearest' });
       }
-      el.scrollIntoView({
-        block: 'nearest',
-        inline: 'nearest',
-        behavior: prefersReducedMotion ? 'auto' : 'smooth',
-      });
-      setTargetRect(el.getBoundingClientRect());
+      measure();
     };
 
-    measure();
-    const timer = window.setTimeout(measure, 180);
-    const late = window.setTimeout(measure, 700); // lazy-loaded pages
+    reveal();
+    const timer = window.setTimeout(reveal, 180);
+    const late = window.setTimeout(reveal, 700); // lazy-loaded pages
     window.addEventListener('resize', measure);
     window.addEventListener('scroll', measure, true);
     return () => {
@@ -198,22 +231,48 @@ export function ProductTour({
       window.removeEventListener('resize', measure);
       window.removeEventListener('scroll', measure, true);
     };
-  }, [currentStep, open, prefersReducedMotion]);
+  }, [allDone, currentStep, open]);
 
   // Show the page being talked about as each step begins.
-  const stepTab = open && !allDone ? activeSteps[stepIndex]?.tab : undefined;
+  const stepTab = open && !allDone ? currentStep?.tab : undefined;
   useEffect(() => {
-    if (stepTab) onNavigate?.(stepTab);
+    if (stepTab) onNavigate(stepTab);
   }, [stepTab, onNavigate]);
 
-  // Keyboard: Esc skips, arrow keys move between steps
+  const pauseTour = useCallback(() => {
+    setOpen(false);
+    if (allDone || !currentStep) return;
+    try {
+      localStorage.setItem(pausedKey, currentStep.id);
+    } catch {
+      // Without storage the tour simply starts again next time.
+    }
+    notify('info', 'Tour saved for later', 'Carry on next time you open the portal, or tap ? at the top.');
+  }, [allDone, currentStep, notify, pausedKey]);
+
+  const declineTour = () => {
+    setOpen(false);
+    setResumeOffer(null);
+    void persistStatus('skipped');
+  };
+
+  const goNext = useCallback(() => {
+    if (stepIndex >= activeSteps.length - 1) {
+      setAllDone(true);
+      void persistStatus('completed');
+    } else {
+      setStepIndex(stepIndex + 1);
+    }
+  }, [activeSteps.length, persistStatus, stepIndex]);
+
+  const goBack = useCallback(() => setStepIndex((i) => Math.max(0, i - 1)), []);
+
+  // Keyboard: Esc pauses, arrow keys move between steps
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setOpen(false);
-        if (!allDone) void persistStatus('skipped');
-        onFinished?.();
+        pauseTour();
         return;
       }
       if (allDone) return;
@@ -221,98 +280,98 @@ export function ProductTour({
       if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
       if (e.key === 'ArrowRight') {
         e.preventDefault();
-        setStepIndex((i) => Math.min(activeSteps.length - 1, i + 1));
+        goNext();
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        setStepIndex((i) => Math.max(0, i - 1));
+        goBack();
       }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [activeSteps.length, allDone, onFinished, open, persistStatus]);
+  }, [allDone, goBack, goNext, open, pauseTour]);
+
+  if (!open && resumeOffer) {
+    return (
+      <div
+        role="status"
+        className="no-print fixed inset-x-3 bottom-[calc(72px+env(safe-area-inset-bottom))] z-40 flex items-center gap-2 rounded-2xl border border-slate-200 bg-white py-2 pl-4 pr-2 shadow-xl sm:left-auto sm:right-6 sm:w-[380px] lg:bottom-6"
+      >
+        <p className="min-w-0 flex-1 text-sm font-semibold text-slate-900">Finish the quick tour?</p>
+        <button
+          type="button"
+          onClick={declineTour}
+          className="min-h-[44px] rounded-lg px-3 text-sm font-semibold text-slate-600 hover:bg-slate-100"
+        >
+          No thanks
+        </button>
+        <button
+          type="button"
+          onClick={() => startTour(resumeOffer)}
+          className="min-h-[44px] rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover"
+        >
+          Continue
+        </button>
+      </div>
+    );
+  }
 
   if (!open || !currentStep) return null;
 
   const isFirst = stepIndex === 0;
   const isLast = stepIndex >= activeSteps.length - 1;
-  const progressPct = Math.round(((stepIndex + 1) / activeSteps.length) * 100);
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
 
-  const handleFinish = async (status: 'completed' | 'skipped') => {
-    setOpen(false);
-    await persistStatus(status);
-    onFinished?.();
-  };
-
-  const handleOpenTab = () => {
-    if (currentStep.tab && onNavigate) {
-      onNavigate(currentStep.tab);
+  const cardStyle: React.CSSProperties = (() => {
+    if (isMobile) {
+      // Sit above a control near the bottom of the screen, so the card never hides it.
+      if (targetRect && vh - targetRect.bottom < CARD_ROOM && targetRect.top > CARD_ROOM) {
+        return { left: 12, right: 12, bottom: vh - targetRect.top + 18, maxHeight: targetRect.top - 30 };
+      }
+      return { left: 12, right: 12, bottom: 'calc(12px + env(safe-area-inset-bottom))', maxHeight: '48dvh' };
     }
-  };
 
-  const goNext = () => {
-    if (isLast) {
-      setAllDone(true);
-      void persistStatus('completed');
-    } else {
-      setStepIndex((i) => Math.min(activeSteps.length - 1, i + 1));
-    }
-  };
-
-  // Tapping the highlighted control does what it would normally do, then moves on.
-  const handleTargetTap = () => {
-    handleOpenTab();
-    goNext();
-  };
-
-  // Compute desktop tooltip placement clamped safely in viewport (or centered card if no visible target)
-  const desktopCardStyle = (() => {
-    if (isMobile || typeof window === 'undefined') return undefined;
-    const cardW = 368;
-    const cardH = currentStep.highlights?.length ? 290 : 210;
     const margin = 14;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-
-    if (!targetRect) {
-      return {
-        top: Math.max(margin, Math.round((vh - cardH) / 2)),
-        left: Math.max(margin, Math.round((vw - cardW) / 2)),
-        width: Math.min(cardW, vw - margin * 2),
-      };
-    }
+    const width = Math.min(368, vw - margin * 2);
+    if (!targetRect) return { top: '50%', left: '50%', width, transform: 'translate(-50%, -50%)' };
 
     let left = targetRect.right + margin;
     let top = targetRect.top;
-
-    // Place below if not enough room on right (e.g. top-right header buttons)
-    if (left + cardW > vw - margin) {
-      left = Math.max(margin, Math.min(targetRect.left, vw - cardW - margin));
+    // Go below when there is no room on the right
+    if (left + width > vw - margin) {
+      left = Math.max(margin, Math.min(targetRect.left, vw - width - margin));
       top = targetRect.bottom + margin;
     }
-    // Place above if overflowing bottom (e.g. lower sidebar items)
-    if (top + cardH > vh - margin) {
-      top = Math.max(margin, targetRect.top - cardH - margin);
+    // Low on the screen: line the card's bottom edge up, above the control if it would cover it
+    if (top + CARD_ROOM > vh - margin) {
+      const beside = left >= targetRect.right;
+      const bottom = beside ? margin : vh - targetRect.top + margin;
+      return { left, width, bottom: Math.max(margin, bottom) };
     }
-    top = Math.max(margin, Math.min(top, vh - cardH - margin));
-    return { top, left, width: Math.min(cardW, vw - margin * 2) };
+    return { top, left, width };
   })();
 
   const spotlightStyle = targetRect
     ? {
         top: Math.max(4, targetRect.top - 6),
         left: Math.max(4, targetRect.left - 6),
-        width: targetRect.width + 12,
+        width: Math.min(targetRect.width + 12, vw - 8),
         height: targetRect.height + 12,
         boxShadow: '0 0 0 9999px rgba(15, 23, 42, 0.35)',
       }
     : undefined;
 
   return (
-    <div className="no-print fixed inset-0 z-[70]" role="dialog" aria-modal="true" aria-label={currentStep.title}>
-      {/* Spotlight cutout or plain dim overlay */}
+    <div
+      className="no-print fixed inset-0 z-[70]"
+      role="dialog"
+      aria-modal="true"
+      aria-label={allDone ? 'Tour finished' : currentStep.title}
+    >
+      {/* The dimmed page ignores taps, so a stray touch cannot end the tour. */}
       {spotlightStyle ? (
         <div
-          className={`pointer-events-none fixed rounded-xl ring-2 ring-white/90 ${
+          className={`tour-spotlight pointer-events-none fixed rounded-xl ring-2 ring-white/90 ${
             prefersReducedMotion ? '' : 'transition-all duration-200'
           }`}
           style={spotlightStyle}
@@ -322,158 +381,115 @@ export function ProductTour({
         <div className="fixed inset-0 bg-slate-900/30" aria-hidden="true" />
       )}
 
-      {/* Click-outside backdrop */}
-      <button
-        type="button"
-        aria-label="Close tour"
-        onClick={() => void handleFinish(allDone ? 'completed' : 'skipped')}
-        className="fixed inset-0 cursor-default bg-transparent"
-      />
-
-      {/* The highlighted control itself is tappable and moves the tour forward */}
-      {spotlightStyle && !allDone && (
+      {spotlightStyle && (
         <>
           <span
             aria-hidden="true"
-            className="tour-pulse-ring pointer-events-none fixed z-[71] rounded-xl border-2 border-white"
-            style={{ top: spotlightStyle.top, left: spotlightStyle.left, width: spotlightStyle.width, height: spotlightStyle.height }}
+            className="tour-pulse-ring pointer-events-none fixed rounded-xl border-2 border-white"
+            style={{ ...spotlightStyle, boxShadow: undefined }}
           />
           <button
             type="button"
-            onClick={handleTargetTap}
-            aria-label={`${currentStep.actionLabel || 'Open this'} and continue the tour`}
-            className="fixed z-[71] cursor-pointer rounded-xl bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
-            style={{ top: spotlightStyle.top, left: spotlightStyle.left, width: spotlightStyle.width, height: spotlightStyle.height }}
+            onClick={goNext}
+            aria-label={`${currentStep.pageName}: continue the tour`}
+            className="fixed cursor-pointer rounded-xl bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+            style={{ ...spotlightStyle, boxShadow: undefined }}
           />
         </>
       )}
 
-      {/* Tooltip card — docked bottom card on phones, anchored or centered popover on desktop */}
       <div
-        key={allDone ? 'done' : currentStep.id}
-        style={desktopCardStyle}
-        onTouchStart={(e) => setTouchStartX(e.touches[0]?.clientX ?? null)}
-        onTouchEnd={(e) => {
-          if (touchStartX === null || allDone) return;
-          const dx = (e.changedTouches[0]?.clientX ?? touchStartX) - touchStartX;
-          setTouchStartX(null);
-          if (dx < -60) goNext();
-          else if (dx > 60) setStepIndex((i) => Math.max(0, i - 1));
+        style={cardStyle}
+        onTouchStart={(e) => {
+          touchStartX.current = e.touches[0]?.clientX ?? null;
         }}
-        className={`tour-step-in ${
-          isMobile || !desktopCardStyle
-            ? 'fixed bottom-0 left-0 right-0 z-[71] max-h-[48dvh] overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl'
-            : 'fixed z-[71] max-h-[85dvh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl'
-        }`}
+        onTouchEnd={(e) => {
+          const startX = touchStartX.current;
+          touchStartX.current = null;
+          if (startX === null || allDone) return;
+          const dx = (e.changedTouches[0]?.clientX ?? startX) - startX;
+          if (dx < -60) goNext();
+          else if (dx > 60) goBack();
+        }}
+        className="tour-card fixed z-[71] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-5"
       >
-        {allDone ? (
-          <div className="py-2 text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
-              <PartyPopper className="h-6 w-6" />
-            </div>
-            <h3 className="mt-3 text-base font-bold text-slate-900">You are ready to go</h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-              That was the whole tour. You can replay it any time from the Help Center.
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                onFinished?.();
-              }}
-              className="mt-4 min-h-[44px] w-full rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover"
-            >
-              Start using the portal
-            </button>
-          </div>
-        ) : (
-        <>
-        {/* Progress bar */}
-        <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
-          <div
-            className={`h-full rounded-full bg-brand ${prefersReducedMotion ? '' : 'transition-all duration-300'}`}
-            style={{ width: `${progressPct}%` }}
-          />
-        </div>
-
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold text-brand tabular-nums">
-              Step {stepIndex + 1} of {activeSteps.length}
-            </p>
-            <h3 className="mt-0.5 text-base font-bold text-slate-900">{currentStep.title.replace(/^\d+\.\s*/, '')}</h3>
-          </div>
-          <button
-            type="button"
-            onClick={() => void handleFinish('skipped')}
-            aria-label="Skip tour"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <p className="mt-2 text-sm leading-relaxed text-slate-700">{currentStep.body}</p>
-
-        {currentStep.highlights && currentStep.highlights.length > 0 && (
-          <ul className="mt-3 space-y-1.5 rounded-xl bg-slate-50 px-3 py-2.5 text-xs text-slate-700">
-            {currentStep.highlights.map((line, i) => (
-              <li key={i} className="flex items-start gap-2">
-                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                <span className="leading-snug">{line}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {isMobile && currentStep.target.startsWith('nav-') && (
-          <p className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700">
-            To find this page later: tap ☰ at the top, then {(currentStep.actionLabel || '').replace(/^(Open|Go to) /, '')}.
-          </p>
-        )}
-
-        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void handleFinish('skipped')}
-              className="text-xs font-medium text-slate-500 hover:text-slate-800"
-            >
-              Skip
-            </button>
-            <span className="text-slate-300">·</span>
-            <button
-              type="button"
-              onClick={() => void handleFinish('skipped')}
-              className="text-xs font-medium text-slate-500 hover:text-slate-800"
-            >
-              Don&apos;t show again
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            {!isFirst && (
+        <div key={allDone ? 'done' : currentStep.id} className="tour-step-in">
+          {allDone ? (
+            <div className="py-1 text-center">
+              <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-600" />
+              <h3 className="mt-2 text-lg font-bold text-slate-900">You are ready to go</h3>
+              <p className="mt-1 text-sm leading-relaxed text-slate-700">
+                Need help? Tap <strong>?</strong> at the top for guides, or to see this tour again.
+              </p>
               <button
                 type="button"
-                onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
-                className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                onClick={() => {
+                  setOpen(false);
+                  onNavigate('overview');
+                }}
+                className="mt-4 min-h-[44px] w-full rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover"
               >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                <span>Back</span>
+                Start
               </button>
-            )}
-            <button
-              type="button"
-              onClick={goNext}
-              className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-brand px-3.5 text-xs font-semibold text-white hover:bg-brand-hover"
-            >
-              <span>{isLast ? 'Finish' : 'Next'}</span>
-              {!isLast && <ArrowRight className="h-3.5 w-3.5" />}
-            </button>
-          </div>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-brand tabular-nums">
+                    {stepIndex + 1} of {activeSteps.length}
+                  </p>
+                  <h3 className="mt-0.5 text-lg font-bold text-slate-900">{currentStep.title}</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={pauseTour}
+                  aria-label="Close and continue later"
+                  className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <p className="mt-1 text-sm leading-relaxed text-slate-700">{currentStep.body}</p>
+              {viaMore && targetRect && (
+                <p className="mt-2 text-sm font-semibold text-slate-900">
+                  To find it later, tap More, then {currentStep.pageName}.
+                </p>
+              )}
+
+              <div className="mt-3 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={pauseTour}
+                  className="-ml-2 min-h-[44px] rounded-lg px-2 text-sm font-medium text-slate-600 hover:bg-slate-100"
+                >
+                  Continue later
+                </button>
+                <div className="flex items-center gap-2">
+                  {!isFirst && (
+                    <button
+                      type="button"
+                      onClick={goBack}
+                      aria-label="Back"
+                      className="flex h-11 w-11 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"
+                    >
+                      <ArrowLeft className="h-4 w-4" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={goNext}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover"
+                  >
+                    <span>{isLast ? 'Finish' : 'Next'}</span>
+                    {!isLast && <ArrowRight className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
         </div>
-        </>
-        )}
       </div>
     </div>
   );

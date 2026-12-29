@@ -27,6 +27,7 @@ export interface AttentionInput {
   missingScoreExams?: MissingScoreExam[];
   pendingChildLinks?: number;
   submittedResultClasses?: number;
+  pendingPaymentProofs?: number;
 }
 
 const list = (names: string[]) => names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3} more` : '');
@@ -81,6 +82,15 @@ export function buildAttention(i: AttentionInput): AttentionItem[] {
       'Parents are waiting to link their children.',
       'Review requests',
       'parents'
+    );
+  if (i.pendingPaymentProofs)
+    add(
+      'payment-proofs',
+      'urgent',
+      `${s(i.pendingPaymentProofs, 'payment')} to check`,
+      'Parents have sent proof of a bank transfer.',
+      'Check payments',
+      'fees'
     );
   if (i.pendingAdmissions)
     add(

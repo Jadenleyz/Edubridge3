@@ -34,7 +34,7 @@ export function TeacherNextStep({
     const next = !attendance.count
       ? { label: 'Take attendance', detail: 'Mark your class register.', tab: 'attendance' }
       : !homework.count
-      ? { label: 'Post homework', detail: 'Give your class its first homework.', tab: 'academics' }
+      ? { label: 'Post homework', detail: 'Give your class its first homework.', tab: 'assignments' }
       : !scores.count
       ? { label: 'Enter scores', detail: 'Save test or exam scores.', tab: 'academics' }
       : formIds.some((id) => !sent.has(id))

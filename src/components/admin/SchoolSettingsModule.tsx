@@ -358,7 +358,7 @@ export function SchoolSettingsModule() {
                   />
                 ) : (
                   <div className="flex h-20 w-36 shrink-0 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 px-2 text-center text-[11px] font-medium text-slate-400">
-                    Default photo
+                    No photo
                   </div>
                 )}
                 <div className="flex flex-wrap items-center gap-2.5">
@@ -394,7 +394,7 @@ export function SchoolSettingsModule() {
                   )}
                 </div>
               </div>
-              <p className="mt-1.5 text-[11px] text-slate-500">JPG, PNG or WEBP, max 5 MB. If omitted, the default campus photo is shown.</p>
+              <p className="mt-1.5 text-[11px] text-slate-500">JPG, PNG or WEBP, max 5 MB. Without one, your website shows your logo and school colours. Change the rest of the website on the Website page.</p>
             </div>
           </div>
         </section>

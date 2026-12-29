@@ -20,6 +20,7 @@ import { useAdminReminders } from '../../hooks/useAdminReminders';
 import type { AttentionItem } from '../../lib/attention';
 import { formatDateTime } from '../../lib/formatters';
 import type { HelpRole } from '../../lib/helpContent';
+import { PageTip } from '../help/PageTip';
 import { HelpCenter } from '../help/HelpCenter';
 import { Avatar } from '../ui/Primitives';
 import { SchoolMark } from '../ui/SchoolMark';
@@ -788,6 +789,9 @@ export function AppShell({
           <div className="mx-auto w-full max-w-[1440px]">
             <InstallBanner />
             <SubscriptionBanner />
+            {activeSchool && user && (
+              <PageTip scope={`${activeSchool.id}:${user.id}`} role={resolvedHelpRole} tab={activeTab} />
+            )}
             {children}
           </div>
         </main>

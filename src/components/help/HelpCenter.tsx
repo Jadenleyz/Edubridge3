@@ -145,7 +145,7 @@ export function HelpCenter({
               className="flex min-h-[46px] items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3.5 text-left text-xs font-semibold text-slate-800 hover:border-brand/40 hover:bg-blue-50/40"
             >
               <PlayCircle className="h-4 w-4 shrink-0 text-brand" />
-              <span>Replay guided tour</span>
+              <span>Take the quick tour</span>
             </button>
             <a
               href={supportUrl}

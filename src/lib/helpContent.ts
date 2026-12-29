@@ -56,6 +56,21 @@ export const HELP_ARTICLES: HelpArticle[] = [
     ],
   },
   {
+    id: 'admin-website',
+    role: 'admin',
+    title: 'Change your school website',
+    summary: 'Edit the pages, words, photos and colours that visitors see.',
+    tab: 'website',
+    keywords: 'public site homepage gallery news photos pages menu admissions open close notice banner facebook',
+    steps: [
+      'Open Website from the menu.',
+      'Tap a page to change its name, words or photos. Use the arrows to move it in the menu, or the switch to hide it.',
+      'School life and News stay hidden until you add something to them.',
+      'Tap "Preview" to see your changes. Visitors do not see them yet.',
+      'Tap "Publish" to put the changes on your website.',
+    ],
+  },
+  {
     id: 'admin-form-teacher',
     role: 'admin',
     title: 'Set a form teacher',

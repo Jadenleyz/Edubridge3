@@ -7,7 +7,7 @@ import { FirstRunSchoolWizard } from './components/setup/FirstRunSchoolWizard';
 import { TeacherInviteScreen } from './components/auth/TeacherInviteScreen';
 import { SupabaseSetupWizard } from './components/setup/SupabaseSetupWizard';
 import { AdmissionsPage } from './components/site/AdmissionsPage';
-import { PublicSite } from './components/site/PublicSite';
+import { PublicSite, type SitePage } from './components/site/PublicSite';
 import { NotificationPrompt } from './components/ui/NotificationPrompt';
 import { PWAUpdatePrompt } from './components/ui/PWAUpdatePrompt';
 import { SuspendedScreen } from './components/subscription/SubscriptionGate';
@@ -18,6 +18,7 @@ import { ToastProvider, useToast } from './components/ui/Toast';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { isSupabaseConfigured, requireSupabase } from './lib/supabase';
 import { applyThemeConfig, persistAndApplyTheme, updateDocumentMeta } from './lib/brand';
+import { pageLabel } from './lib/siteConfig';
 import { SCHOOL_SLUG, getCurrentHostname, isEphemeralHost, registerSchoolWorkspaceWithDomain } from './lib/school';
 import { DEFAULT_THEME, loadCachedTheme } from './lib/themes';
 import { ThemePickerStudio } from './components/shared/ThemePickerStudio';
@@ -445,20 +446,36 @@ function OfflineFallbackScreen({ schoolName, onRetry }: { schoolName: string; on
   );
 }
 
-type PublicView = 'home' | 'portal' | 'admissions' | 'setup' | 'platform';
+type PublicView = SitePage | 'portal' | 'setup' | 'platform';
 
+/** The public website for people who are signed in; for them '/' opens their dashboard. */
+const SITE_PATH = '/site';
 const PORTAL_PATH = '/portal';
-const ADMISSIONS_PATH = '/admissions';
 const SETUP_PATH = '/setup';
 const PLATFORM_PATH = '/platform';
+
+const SITE_PATHS: Record<Exclude<SitePage, 'home'>, string> = {
+  about: '/about',
+  classes: '/classes',
+  admissions: '/admissions',
+  apply: '/admissions/apply',
+  track: '/admissions/track',
+  life: '/life',
+  news: '/news',
+  contact: '/contact',
+};
+
+const isSitePage = (view: PublicView): view is SitePage => view === 'home' || view in SITE_PATHS;
 
 const getPublicViewFromLocation = (): PublicView => {
   const p = window.location.pathname.replace(/\/+$/, '');
   if (p === PORTAL_PATH) return 'portal';
-  if (p === ADMISSIONS_PATH) return 'admissions';
+  // Links shared before the website had separate pages.
+  if (p === SITE_PATHS.admissions && window.location.search.includes('track=1')) return 'track';
   if (p === SETUP_PATH) return 'setup';
   if (p === PLATFORM_PATH) return 'platform';
-  return 'home';
+  const page = (Object.keys(SITE_PATHS) as Array<keyof typeof SITE_PATHS>).find((k) => SITE_PATHS[k] === p);
+  return page || 'home';
 };
 
 function AppRouter() {
@@ -467,6 +484,7 @@ function AppRouter() {
     user,
     bootstrapStatus,
     schoolIdentity,
+    schoolMeta,
     activeSchool,
     activeMembership,
     subscription,
@@ -481,9 +499,9 @@ function AppRouter() {
   );
   const [publicView, setPublicView] = useState<PublicView>(getPublicViewFromLocation);
 
-  const [admissionsTab, setAdmissionsTab] = useState<'apply' | 'track'>(() =>
-    typeof window !== 'undefined' && window.location.search.includes('track=1') ? 'track' : 'apply'
-  );
+  // For people who are signed in, '/' and '/admissions' open their dashboard (notifications link there),
+  // so they only see the website after opening it at /site.
+  const [browsingSite, setBrowsingSite] = useState(() => window.location.pathname.replace(/\/+$/, '') === SITE_PATH);
   const [inviteToken, setInviteToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const t = new URLSearchParams(window.location.search).get('parent_invite');
@@ -494,7 +512,12 @@ function AppRouter() {
 
   useEffect(() => {
     updateDocumentMeta(schoolIdentity);
-  }, [schoolIdentity]);
+    // Each website page gets its own title in the browser tab and history.
+    if ((!user || browsingSite) && isSitePage(publicView) && publicView !== 'home') {
+      const page = publicView === 'apply' || publicView === 'track' ? 'admissions' : publicView;
+      document.title = `${pageLabel(schoolIdentity.site, page)} | ${schoolIdentity.name}`;
+    }
+  }, [schoolIdentity, publicView, user, browsingSite]);
 
   useEffect(() => {
     if (isOnline && bootedOffline) {
@@ -505,7 +528,8 @@ function AppRouter() {
   useEffect(() => {
     const onPop = () => {
       setPublicView(getPublicViewFromLocation());
-      setAdmissionsTab(window.location.search.includes('track=1') ? 'track' : 'apply');
+      if (window.location.pathname.replace(/\/+$/, '') === SITE_PATH) setBrowsingSite(true);
+      else if (['/', PORTAL_PATH].includes(window.location.pathname)) setBrowsingSite(false);
       const t = new URLSearchParams(window.location.search).get('parent_invite');
       setInviteToken(t && t.trim() ? t.trim() : null);
     };
@@ -523,17 +547,19 @@ function AppRouter() {
     const target = mode === 'setup' ? `${PORTAL_PATH}?setup=1` : PORTAL_PATH;
     window.history.pushState({}, '', target);
     setPortalSetupMode(mode);
+    setBrowsingSite(false);
     setPublicView('portal');
     window.scrollTo(0, 0);
   }, []);
 
-  const openAdmissions = useCallback((tab: 'apply' | 'track' = 'apply') => {
-    const target = tab === 'track' ? `${ADMISSIONS_PATH}?track=1` : ADMISSIONS_PATH;
-    window.history.pushState({}, '', target);
-    setAdmissionsTab(tab);
-    setPublicView('admissions');
-    window.scrollTo(0, 0);
-  }, []);
+  const openSitePage = useCallback(
+    (page: SitePage) => {
+      const target = page === 'home' ? (browsingSite ? SITE_PATH : '/') : SITE_PATHS[page];
+      if (window.location.pathname !== target) window.history.pushState({}, '', target);
+      setPublicView(page);
+    },
+    [browsingSite]
+  );
 
   const openSetup = useCallback(() => {
     window.history.pushState({}, '', SETUP_PATH);
@@ -619,6 +645,21 @@ function AppRouter() {
     return <PlatformOwnerPage onBack={openHome} />;
   }
 
+  const publicSite = (
+    <PublicSite
+      school={schoolIdentity}
+      meta={schoolMeta}
+      page={isSitePage(publicView) ? publicView : 'home'}
+      onNavigate={openSitePage}
+      onOpenPortal={() => openPortal('login')}
+      renderForm={(tab) => (
+        <AdmissionsPage tab={tab} onTabChange={openSitePage} onBack={() => openSitePage('admissions')} onOpenPortal={() => openPortal('login')} />
+      )}
+    />
+  );
+
+  if (user && activeMembership && browsingSite && isSitePage(publicView)) return publicSite;
+
   if (!user) {
     if (bootstrapStatus.resolutionFailed && publicView !== 'portal') {
       const host = getCurrentHostname();
@@ -638,13 +679,11 @@ function AppRouter() {
         <AuthPortal
           initialMode={portalSetupMode}
           onBack={openHome}
-          onOpenAdmissions={() => openAdmissions('apply')}
+          onOpenAdmissions={() => openSitePage('apply')}
         />
       );
     }
-    if (publicView === 'admissions') {
-      return <AdmissionsPage initialTab={admissionsTab} onBack={openHome} onOpenPortal={() => openPortal('login')} />;
-    }
+    if (publicView === 'apply' || publicView === 'track') return publicSite;
     if (!bootstrapStatus.hasSchool && bootstrapStatus.schoolCount === 0) {
       return (
         <SiteNotSetUpScreen
@@ -656,7 +695,7 @@ function AppRouter() {
         />
       );
     }
-    return <PublicSite schoolName={schoolIdentity.name} onOpenPortal={() => openPortal('login')} onOpenAdmissions={openAdmissions} />;
+    return publicSite;
   }
 
   if (loadError) {
@@ -664,7 +703,7 @@ function AppRouter() {
   }
 
   if (!activeMembership) {
-    return <PendingSchoolOnboarding onOpenAdmissions={() => openAdmissions('apply')} />;
+    return <PendingSchoolOnboarding onOpenAdmissions={() => openSitePage('apply')} />;
   }
 
   if (activeMembership.status !== 'active') {

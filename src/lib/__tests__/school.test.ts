@@ -66,7 +66,7 @@ describe('resolveSchoolFromRecords', () => {
     });
   });
 
-  it('falls back to a single school on ephemeral hosts or when no domain is bound yet', () => {
+  it('falls back to a single school on ephemeral hosts only', () => {
     expect(resolveSchoolFromRecords([schools[0]], 'localhost', '')).toEqual({
       school: schools[0],
       resolutionFailed: false,
@@ -74,8 +74,8 @@ describe('resolveSchoolFromRecords', () => {
     expect(
       resolveSchoolFromRecords([{ id: '1', slug: 'alpha', domain: null }], 'new.school.ng', '')
     ).toEqual({
-      school: { id: '1', slug: 'alpha', domain: null },
-      resolutionFailed: false,
+      school: null,
+      resolutionFailed: true,
     });
   });
 

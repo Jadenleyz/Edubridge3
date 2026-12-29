@@ -108,40 +108,39 @@ describe('buildParentWhatsAppInvite', () => {
 });
 
 describe('computeSetupProgress', () => {
-  it('returns 4 stages and surfaces the first 2 undone items', () => {
+  it('keeps setup to four core steps and surfaces the first 2 undone items', () => {
     const result = computeSetupProgress(EMPTY_COUNTS, {});
-    expect(result.stages).toHaveLength(4);
+    expect(result.steps.map((s) => s.id)).toEqual(['classes', 'teachers', 'invite-parents', 'fees']);
+    expect(result.stages.map((s) => s.stage)).toEqual([1, 2, 3]);
     expect(result.doneCount).toBe(0);
-    expect(result.nextTwo.map((s) => s.id)).toEqual(['logo-contacts', 'classes']);
+    expect(result.nextTwo.map((s) => s.id)).toEqual(['classes', 'teachers']);
     expect(result.allComplete).toBe(false);
     expect(result.healthIssues.some((i) => i.id === 'missing-term-dates')).toBe(true);
   });
 
-  it('honours confirmed grading and skipped optional items', () => {
+  it('is complete once the four core steps are done, without the optional extras', () => {
     const result = computeSetupProgress(
       {
         ...EMPTY_COUNTS,
-        hasLogo: true,
-        hasContacts: true,
         classes: 6,
-        hasTermDates: true,
         teachers: 4,
         teacherAssignments: 6,
-        students: 40,
         feeCategories: 2,
         assignedFees: 40,
-        timetableSlots: 20,
         activeInviteToken: 'tok-123',
       },
-      {
-        confirmed_steps: ['grading'],
-        skipped_steps: ['payment-account', 'child-links', 'welcome-announcement'],
-      }
+      {}
     );
     expect(result.allComplete).toBe(true);
     expect(result.percent).toBe(100);
-    expect(result.steps.find((s) => s.id === 'grading')?.status).toBe('done');
-    expect(result.steps.find((s) => s.id === 'payment-account')?.status).toBe('skipped');
+    expect(result.estimatedMinutesLeft).toBe(0);
+  });
+
+  it('counts a step the admin confirmed by hand as done', () => {
+    const result = computeSetupProgress(EMPTY_COUNTS, { confirmed_steps: ['teachers'] });
+    expect(result.steps.find((s) => s.id === 'teachers')?.status).toBe('done');
+    expect(result.allComplete).toBe(false);
+    expect(result.percent).toBe(25);
   });
 
   it('flags setup health problems with clear explanations', () => {

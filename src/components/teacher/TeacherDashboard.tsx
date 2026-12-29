@@ -42,6 +42,7 @@ import {
   type ScoreDraftCell,
 } from '../../lib/scoreDrafts';
 import { requireSupabase } from '../../lib/supabase';
+import { localIsoDate } from '../../lib/today';
 import type {
   Announcement,
   AttendanceRecord,
@@ -69,12 +70,14 @@ import { CalendarModule } from '../shared/CalendarModule';
 import { CommandLauncher } from '../shared/CommandLauncher';
 import { CommunicationModule } from '../shared/CommunicationModule';
 import { TimetableModule } from '../shared/TimetableModule';
+import { TodayList } from '../shared/TodayList';
 import { ConfirmDialog, EmptyState, Modal, PageHeader, ResponsiveTable, SkeletonRows, StatCard, StatusText } from '../ui/Primitives';
 import { useToast } from '../ui/Toast';
 import { TeacherAssignmentsView, TeacherLessonsView } from './TeacherLessonsAndAssignments';
 import { ClassResultsPage } from './ClassResultsPage';
 import { ExportButton } from '../ui/ExportButton';
 import { ProductTour } from '../help/ProductTour';
+import { triggerReplayTour } from '../../lib/tours';
 
 const TEACHER_NAV: NavItem[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'My Day' },
@@ -147,6 +150,7 @@ export function TeacherDashboard() {
     }>
   >([]);
   const [loading, setLoading] = useState(true);
+  const [workspaceFailed, setWorkspaceFailed] = useState(false);
   const [attentionRules, setAttentionRules] = useState<Record<string, AttentionRule>>({});
 
   // Selected class for the form teacher's Class Results page
@@ -234,13 +238,14 @@ export function TeacherDashboard() {
 
     try {
       const sb = requireSupabase();
-      const { data: tch } = await sb
+      const { data: tch, error: tchError } = await sb
         .from('teachers')
         .select('*')
         .eq('school_id', activeSchool.id)
         .eq('user_id', user.id)
         .maybeSingle();
 
+      setWorkspaceFailed(Boolean(tchError));
       if (!tch) {
         setTeacher(null);
         setLoading(false);
@@ -288,7 +293,7 @@ export function TeacherDashboard() {
       let loadedAttCount = 0;
       const markedClassIds = new Set<string>();
       if (classIds.length > 0) {
-        const today = new Date().toISOString().slice(0, 10);
+        const today = localIsoDate();
         const [stRes, attRes] = await Promise.all([
           sb
             .from('students')
@@ -304,6 +309,7 @@ export function TeacherDashboard() {
             .in('class_id', classIds)
             .eq('attendance_date', today),
         ]);
+        if (stRes.error || attRes.error) setWorkspaceFailed(true);
         loadedStudents = (stRes.data as Student[]) || [];
         const attRows = (attRes.data as Array<{ id: string; class_id: string }>) || [];
         loadedAttCount = attRows.length;
@@ -348,6 +354,10 @@ export function TeacherDashboard() {
               )
               .in('class_id', classIds)
           : { data: [] };
+
+      if (taRes.error || formClsRes.error || examRes.error || ('error' in scoresCheckRes && scoresCheckRes.error)) {
+        setWorkspaceFailed(true);
+      }
 
       const scoreRows =
         (scoresCheckRes.data as Array<{
@@ -435,6 +445,16 @@ export function TeacherDashboard() {
   useEffect(() => {
     loadTeacherWorkspace();
   }, [loadTeacherWorkspace]);
+
+  const previousTabRef = useRef(activeTab);
+  useEffect(() => {
+    const returned = activeTab === 'overview' && previousTabRef.current !== 'overview';
+    previousTabRef.current = activeTab;
+    // Saving attendance or scores clears this cache, so the Today list needs working out again.
+    if (returned && activeSchool && user && !getCached(cacheKey(activeSchool.id, `teacher-ws:${user.id}`)).hit) {
+      void loadTeacherWorkspace();
+    }
+  }, [activeSchool, activeTab, loadTeacherWorkspace, user]);
 
   const attOfflineKey =
     activeSchool && attClassId ? `edubridge:att-draft:${activeSchool.id}:${attClassId}:${attDate}` : '';
@@ -772,7 +792,8 @@ export function TeacherDashboard() {
 
   const allTeacherReminders = useMemo<AttentionItem[]>(() => {
     const items: AttentionItem[] = [];
-    for (const cls of unmarkedAttClasses) {
+    const schoolDay = isValidSchoolDay(localIsoDate(), { start: currentTerm?.start_date, end: currentTerm?.end_date });
+    for (const cls of schoolDay ? unmarkedAttClasses : []) {
       items.push({
         key: `teacher-att:${cls.id}`,
         level: 'urgent',
@@ -793,7 +814,7 @@ export function TeacherDashboard() {
       });
     }
     return items;
-  }, [incompleteScoreTasks, unmarkedAttClasses]);
+  }, [currentTerm?.end_date, currentTerm?.start_date, incompleteScoreTasks, unmarkedAttClasses]);
 
   const { visible: visibleTeacherReminders, hiddenCount: hiddenTeacherRemindersCount } = useMemo(
     () => filterActiveAttention(allTeacherReminders, attentionRules),
@@ -808,7 +829,7 @@ export function TeacherDashboard() {
   const handleSelectTeacherReminder = (item: AttentionItem) => {
     if (item.key.startsWith('teacher-att:')) {
       const classId = item.key.slice('teacher-att:'.length);
-      setAttDate(new Date().toISOString().slice(0, 10));
+      setAttDate(localIsoDate());
       setAttClassId(classId);
       setActiveTab('attendance');
       return;
@@ -875,7 +896,16 @@ export function TeacherDashboard() {
             subtitle={`Staff No: ${teacher.staff_number} · ${currentTerm?.name || 'Current Term'}`}
           />
 
-          {activeSchool && (
+          {assignedClasses.length > 0 && (
+            <TodayList
+              items={visibleTeacherReminders}
+              failed={workspaceFailed}
+              onRetry={() => void loadTeacherWorkspace()}
+              onSelect={handleSelectTeacherReminder}
+            />
+          )}
+
+          {activeSchool && !workspaceFailed && visibleTeacherReminders.length === 0 && (
             <TeacherNextStep
               schoolId={activeSchool.id}
               classIds={assignedClasses.map((c) => c.id)}
@@ -926,7 +956,10 @@ export function TeacherDashboard() {
                 </div>
                 <button
                   type="button"
-                  onClick={dismissTeacherWelcome}
+                  onClick={() => {
+                    dismissTeacherWelcome();
+                    triggerReplayTour();
+                  }}
                   className="min-h-[40px] shrink-0 rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover"
                 >
                   Start quick tour
@@ -1670,7 +1703,7 @@ export function TeacherDashboard() {
       <ProductTour
         role="teacher"
         isFormTeacher={formClasses.length > 0}
-        autoStart={Boolean(teacher) && (assignedClasses.length === 0 || welcomeDismissed)}
+        autoStart={!loading && activeTab === 'overview' && assignedClasses.length > 0 && welcomeDismissed}
         onNavigate={setActiveTab}
       />
     </AppShell>

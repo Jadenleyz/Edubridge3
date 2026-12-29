@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   BookOpen,
@@ -8,6 +8,7 @@ import {
   Clock,
   CreditCard,
   FileSpreadsheet,
+  Globe,
   GraduationCap,
   LayoutDashboard,
   ListChecks,
@@ -19,11 +20,13 @@ import {
   Users,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useAdminReminders } from '../../hooks/useAdminReminders';
 import { useSetupGuideData } from '../../hooks/useSetupGuideData';
 import { AppShell, type NavItem } from '../layout/AppShell';
 import { ProductTour } from '../help/ProductTour';
 import { CommandLauncher } from '../shared/CommandLauncher';
 import { useHashTab } from '../../hooks/useHashTab';
+import type { AttentionItem } from '../../lib/attention';
 import { setSearchHandoff } from '../../lib/searchHandoff';
 import { SkeletonRows } from '../ui/Primitives';
 import { SetupGuideSheet } from './SetupChecklist';
@@ -36,6 +39,9 @@ const AdmissionApplicationsModule = lazy(() =>
 );
 const AdminOverview = lazy(() =>
   import('./AdminOverview').then((m) => ({ default: m.AdminOverview }))
+);
+const WebsiteModule = lazy(() =>
+  import('./WebsiteModule').then((m) => ({ default: m.WebsiteModule }))
 );
 const AdminReportsModule = lazy(() =>
   import('./AdminReportsModule').then((m) => ({ default: m.AdminReportsModule }))
@@ -93,6 +99,7 @@ const ADMIN_NAV: NavItem[] = [
   { id: 'fees', label: 'Fees & Payments', icon: CreditCard, group: 'Finance' },
   { id: 'communication', label: 'Messages', icon: MessageSquare, group: 'More' },
   { id: 'calendar', label: 'Calendar', icon: CalendarDays, group: 'More' },
+  { id: 'website', label: 'Website', icon: Globe, group: 'More' },
   { id: 'settings', label: 'School Settings', icon: Settings, group: 'More' },
 ];
 
@@ -103,11 +110,41 @@ const ADMIN_BOTTOM_TABS: NavItem[] = ADMIN_NAV.filter((i) =>
   ['overview', 'students', 'attendance', 'fees'].includes(i.id)
 ).map((i) => (i.id === 'fees' ? { ...i, label: 'Fees' } : i));
 
+/** The setup guide leaves the Overview page once it is finished or closed. */
+const NO_SETUP_GUIDE_HIDDEN_STEPS = ['setup-guide'];
+
 export function AdminDashboard() {
-  const { activeMembership } = useAuth();
+  const { activeMembership, activeSchool, user, settings } = useAuth();
   const [activeTab, setActiveTab] = useHashTab(ADMIN_TAB_IDS);
   const setupGuide = useSetupGuideData();
+  const reminders = useAdminReminders({
+    schoolId: activeSchool?.id,
+    userId: user?.id,
+    currencySymbol: settings?.currency_symbol || '₦',
+    enabled: true,
+  });
+  const refreshReminders = reminders.refresh;
+  const previousTabRef = useRef(activeTab);
+  useEffect(() => {
+    // Coming back to Overview after doing a task: bring the list up to date.
+    if (activeTab === 'overview' && previousTabRef.current !== 'overview') void refreshReminders();
+    previousTabRef.current = activeTab;
+  }, [activeTab, refreshReminders]);
+
+  const openReminder = useCallback(
+    (item: AttentionItem) => {
+      // Land on the exact list, not just the page.
+      if (item.key === 'child-links') setSearchHandoff({ tab: 'parents', query: '', view: 'requests' });
+      if (item.key === 'payment-proofs') setSearchHandoff({ tab: 'fees', query: '', view: 'proofs' });
+      setActiveTab(item.tab);
+    },
+    [setActiveTab]
+  );
+
   const [guideSheetOpen, setGuideSheetOpen] = useState(false);
+
+  const setupGuideShown =
+    Boolean(setupGuide.progress) && !setupGuide.progress?.allComplete && !setupGuide.state.dismissed_at;
 
   const navItems = useMemo<NavItem[]>(() => {
     const done = setupGuide.progress?.doneCount ?? 0;
@@ -141,6 +178,16 @@ export function AdminDashboard() {
       onSelectTab={setActiveTab}
       roleLabel={roleLabel}
       helpRole="admin"
+      remindersConfig={{
+        items: reminders.reminders,
+        hiddenCount: reminders.hiddenCount,
+        loading: reminders.loading,
+        refresh: reminders.refresh,
+        snooze: reminders.snooze,
+        dismiss: reminders.dismiss,
+        resetHidden: reminders.resetHidden,
+        onSelectItem: openReminder,
+      }}
     >
       <Suspense fallback={<SkeletonRows rows={6} cols={4} />}>
         {activeTab === 'overview' && (
@@ -148,6 +195,9 @@ export function AdminDashboard() {
             onNavigate={setActiveTab}
             guide={setupGuide}
             onOpenSetupGuide={() => setGuideSheetOpen(true)}
+            setupGuideShown={setupGuideShown}
+            today={reminders}
+            onOpenReminder={openReminder}
           />
         )}
         {activeTab === 'admissions' && <AdmissionApplicationsModule />}
@@ -171,6 +221,7 @@ export function AdminDashboard() {
         {activeTab === 'communication' && <CommunicationModule allowAnnouncements />}
         {activeTab === 'calendar' && <CalendarModule canManage />}
         {activeTab === 'reports' && <AdminReportsModule />}
+        {activeTab === 'website' && <WebsiteModule onNavigate={setActiveTab} />}
         {activeTab === 'settings' && <SchoolSettingsModule />}
       </Suspense>
 
@@ -186,7 +237,12 @@ export function AdminDashboard() {
       />
       )}
 
-      <ProductTour role="admin" onNavigate={setActiveTab} />
+      <ProductTour
+        role="admin"
+        autoStart={activeTab === 'overview' && !setupGuide.loading}
+        hiddenStepIds={setupGuideShown ? undefined : NO_SETUP_GUIDE_HIDDEN_STEPS}
+        onNavigate={setActiveTab}
+      />
     </AppShell>
   );
 }

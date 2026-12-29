@@ -56,6 +56,26 @@ describe('buildAttention', () => {
   });
 });
 
+describe('payment proofs', () => {
+  it('asks the admin to check waiting payment proofs', () => {
+    const items = buildAttention({
+      now: new Date('2026-10-12T11:00:00'),
+      classes: [],
+      markedToday: new Set(),
+      attendance: [],
+      timetabled: null,
+      pendingApprovals: 0,
+      pendingAdmissions: 0,
+      unpaidInvoices: 0,
+      outstanding: '₦0',
+      unpublishedExams: 0,
+      pendingPaymentProofs: 2,
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ key: 'payment-proofs', label: '2 payments to check', tab: 'fees' });
+  });
+});
+
 describe('attention snooze and dismiss rules', () => {
   const sampleItems = [
     { key: 'fees', level: 'soon' as const, label: 'Fees', detail: 'd', action: 'a', tab: 'fees' },

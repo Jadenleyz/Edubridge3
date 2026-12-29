@@ -29,7 +29,19 @@ jobs:
           done
 
           api="https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF"
-          call() { curl --fail-with-body -sS -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" "$@"; }
+          # Prints the response only when it worked. On failure, shows Supabase's own error message in the log.
+          call() {
+            local out code
+            out=$(mktemp)
+            code=$(curl -sS -o "$out" -w '%{http_code}' -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" "$@") || code=000
+            if [[ ! "$code" =~ ^2 ]]; then
+              echo "::error::Supabase refused the request (HTTP $code): $(jq -r '.message // .error // .' "$out" 2>/dev/null | head -c 1000 | tr '\n' ' ')" >&2
+              rm -f "$out"
+              return 1
+            fi
+            cat "$out"
+            rm -f "$out"
+          }
 
           # Trim spaces and trailing slashes, drop blanks and duplicates.
           origins=$(jq -cn --arg v "$ALLOWED_ORIGINS" '$v | split("[,\n]"; "") | map(gsub("^\\s+|\\s+$"; "") | sub("/+$"; "")) | map(select(length > 0)) | unique')
@@ -60,6 +72,7 @@ jobs:
             echo "::warning::https://*.vercel.app was not added to redirect URLs (it would allow anyone's Vercel site). List each school address."
           fi
 
+          echo "Saving $(tr ',' '\n' <<<"$merged" | wc -l) redirect URLs (${#merged} characters)."
           body=$(jq -cn --arg list "$merged" --arg site "${SITE_URL%/}" '{uri_allow_list: $list} + (if $site != "" then {site_url: $site} else {} end)')
           call -X PATCH "$api/config/auth" -d "$body" >/dev/null
 

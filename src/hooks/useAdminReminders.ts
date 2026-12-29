@@ -27,6 +27,8 @@ export function useAdminReminders({
   const [items, setItems] = useState<AttentionItem[]>([]);
   const [rules, setRules] = useState<Record<string, AttentionRule>>({});
   const [loading, setLoading] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     if (!enabled || !schoolId || !userId) {
@@ -60,6 +62,7 @@ export function useAdminReminders({
         pendingChildLinksRes,
         ttRes,
         submittedResultsRes,
+        paymentProofsRes,
       ] = await Promise.all([
         sb.from('students').select('id').eq('school_id', schoolId).eq('status', 'active'),
         sb.from('classes').select('id, name, arm').eq('school_id', schoolId),
@@ -108,7 +111,17 @@ export function useAdminReminders({
           .select('id', { count: 'exact', head: true })
           .eq('school_id', schoolId)
           .eq('status', 'submitted'),
+        sb
+          .from('payment_proofs')
+          .select('id', { count: 'exact', head: true })
+          .eq('school_id', schoolId)
+          .eq('status', 'pending'),
       ]);
+
+      // Without these the list would be wrong, e.g. "nothing to do" when offline.
+      const coreError =
+        studentsRes.error || classesRes.error || examsRes.error || pendingSignupsRes.error;
+      if (coreError) throw coreError;
 
       const students = (studentsRes.data || []) as Array<{ id: string }>;
       const classes = (classesRes.data || []) as Array<{ id: string; name: string; arm: string }>;
@@ -163,6 +176,7 @@ export function useAdminReminders({
         pendingAdmissions: pendingAdmissionsRes.error ? 0 : (pendingAdmissionsRes.data || []).length,
         pendingChildLinks: pendingChildLinksRes.error ? 0 : (pendingChildLinksRes.count ?? 0),
         submittedResultClasses: submittedResultsRes.error ? 0 : (submittedResultsRes.count ?? 0),
+        pendingPaymentProofs: paymentProofsRes.error ? 0 : (paymentProofsRes.count ?? 0),
         unpaidInvoices,
         outstanding: formatNaira(outstandingFees, currencySymbol),
         unpublishedExams: unpublishedExams.length,
@@ -170,8 +184,11 @@ export function useAdminReminders({
       });
 
       setItems(next);
+      setLoaded(true);
+      setFailed(false);
     } catch {
       // Fail softly so navigation shell stays responsive
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -224,6 +241,9 @@ export function useAdminReminders({
     reminders: visible,
     hiddenCount,
     loading,
+    /** True once the list has been worked out at least once. */
+    loaded,
+    failed,
     refresh,
     snooze,
     dismiss,

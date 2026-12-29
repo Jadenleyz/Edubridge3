@@ -16,6 +16,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { cachedPhotoLink, photoLink, studentPhotoPath } from '../../lib/studentPhotos';
 
 export function openHelpArticle(helpId?: string) {
   if (typeof window === 'undefined') return;
@@ -139,6 +140,24 @@ export function StatusText({
   );
 }
 
+/** Student photos are private, so swap their stored address for a temporary link. */
+function useImageSource(src?: string | null): string | null {
+  const path = studentPhotoPath(src);
+  const [link, setLink] = useState<{ path: string; url: string | null } | null>(null);
+  useEffect(() => {
+    if (!path) return;
+    let active = true;
+    void photoLink(path).then((url) => {
+      if (active) setLink({ path, url });
+    });
+    return () => {
+      active = false;
+    };
+  }, [path]);
+  if (!path) return src || null;
+  return link?.path === path ? link.url : cachedPhotoLink(path);
+}
+
 export function Avatar({
   name,
   src,
@@ -148,6 +167,7 @@ export function Avatar({
   src?: string | null;
   size?: 'sm' | 'md' | 'lg';
 }) {
+  const imageSrc = useImageSource(src);
   const [imgError, setImgError] = React.useState(false);
   const sizeClass =
     size === 'sm' ? 'h-9 w-9 text-xs' : size === 'lg' ? 'h-14 w-14 text-base' : 'h-10 w-10 text-sm';
@@ -160,10 +180,10 @@ export function Avatar({
       .map((p) => p[0]?.toUpperCase())
       .join('') || 'EB';
 
-  if (src && !imgError) {
+  if (imageSrc && !imgError) {
     return (
       <img
-        src={src}
+        src={imageSrc}
         alt={name}
         referrerPolicy="no-referrer"
         onError={() => setImgError(true)}

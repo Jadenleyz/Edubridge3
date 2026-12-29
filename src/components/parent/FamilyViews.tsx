@@ -9,6 +9,8 @@ import {
   formatScore,
 } from '../../lib/formatters';
 import type {
+  Assignment,
+  AssignmentSubmission,
   AttendanceRecord,
   GradeBand,
   PaymentProof,
@@ -27,6 +29,8 @@ export interface FamilyData {
   fees: StudentFee[];
   payments: PaymentRecord[];
   proofs?: PaymentProof[];
+  assignments?: Assignment[];
+  submissions?: AssignmentSubmission[];
 }
 
 const className = (c: Student) => (c.class ? `${c.class.name} ${c.class.arm}` : c.admission_number);

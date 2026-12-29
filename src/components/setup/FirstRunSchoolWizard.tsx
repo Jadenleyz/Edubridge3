@@ -483,9 +483,9 @@ export function FirstRunSchoolWizard({ onComplete }: { onComplete?: () => void }
   const finishLaunchTo = async (destination: 'teachers' | 'students' | 'tour') => {
     try {
       if (destination === 'teachers' || destination === 'students') {
-        window.location.hash = `#${destination}`;
+        window.location.hash = `#/${destination}`;
       } else {
-        window.location.hash = '#overview';
+        window.location.hash = '#/overview';
       }
     } catch {
       // ignore hash errors

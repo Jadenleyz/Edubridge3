@@ -10,6 +10,7 @@ import {
   Clock,
   CreditCard,
   FileSpreadsheet,
+  Globe,
   GraduationCap,
   HelpCircle,
   LayoutDashboard,
@@ -69,6 +70,7 @@ const ROLE_JUMPS: Record<LauncherRole, QuickJump[]> = {
     { key: 'j-reports', title: 'Reports & Batch Print Packs', detail: 'Financial, attendance & batch academic exports', tab: 'reports', keywords: 'export pdf csv print pack', icon: FileSpreadsheet },
     { key: 'j-comm', title: 'Communication & Announcements', detail: 'School-wide notices & direct messages', tab: 'communication', keywords: 'messages notices alerts', icon: MessageSquare },
     { key: 'j-calendar', title: 'School Calendar', detail: 'Term dates, holidays & school events', tab: 'calendar', keywords: 'events holidays terms', icon: CalendarDays },
+    { key: 'j-website', title: 'School Website', detail: 'Change the pages, words and photos visitors see', tab: 'website', keywords: 'public site homepage gallery news admissions open close banner', icon: Globe },
     { key: 'j-settings', title: 'School Theme & Settings', detail: 'Customize school colors, fonts, branding & bank details', tab: 'settings', keywords: 'theme colors brand logo setup', icon: Settings },
   ],
   teacher: [

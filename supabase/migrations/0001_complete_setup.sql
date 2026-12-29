@@ -682,6 +682,14 @@ BEGIN
 END;
 $$;
 
+-- Public website text, photos, layout and section order, edited on the admin Website page.
+-- Everything in here is public: get_school_bootstrap_status returns it to visitors.
+ALTER TABLE public.schools
+  ADD COLUMN IF NOT EXISTS site_config JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE public.schools DROP CONSTRAINT IF EXISTS schools_site_config_chk;
+ALTER TABLE public.schools ADD CONSTRAINT schools_site_config_chk
+  CHECK (jsonb_typeof(site_config) = 'object' AND length(site_config::text) <= 100000);
+
 -- Public-safe bootstrap check (returns whether the single school exists, without exposing PII)
 CREATE OR REPLACE FUNCTION public.get_school_bootstrap_status()
 RETURNS JSONB
@@ -3469,6 +3477,7 @@ BEGIN
       'email', s.email,
       'logo_url', s.logo_url,
       'hero_image_url', s.hero_image_url,
+      'site_config', s.site_config,
       'state', s.state,
       'school_type', s.school_type,
       'levels', COALESCE(to_jsonb(s.levels), '["primary","jss","sss"]'::jsonb),
@@ -3568,6 +3577,13 @@ BEGIN
   END IF;
   IF v_school.id IS NULL THEN
     RAISE EXCEPTION 'The school has not opened admissions on this portal yet.';
+  END IF;
+  -- The school can close admissions from its Website page.
+  IF EXISTS (
+    SELECT 1 FROM public.schools
+    WHERE id = v_school.id AND site_config #>> '{admissions,open}' = 'false'
+  ) THEN
+    RAISE EXCEPTION 'Admissions are closed at the moment. Please contact the school office.';
   END IF;
 
   v_parent_name := left(trim(COALESCE(p_parent_name, '')), 120);
@@ -4322,7 +4338,8 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.record_subscription_payment_atomic(UUID, NUMERIC, TEXT, TEXT, INTEGER, DATE, TEXT, UUID, TEXT) FROM PUBLIC;
+-- Supabase grants EXECUTE to anon and authenticated by name, so revoking from PUBLIC alone is not enough.
+REVOKE ALL ON FUNCTION public.record_subscription_payment_atomic(UUID, NUMERIC, TEXT, TEXT, INTEGER, DATE, TEXT, UUID, TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.record_subscription_payment_atomic(UUID, NUMERIC, TEXT, TEXT, INTEGER, DATE, TEXT, UUID, TEXT) TO service_role;
 
 -- 11. Platform owner overview RPC (returns every school with computed status & days left)
@@ -4600,7 +4617,8 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.run_subscription_reminders() FROM PUBLIC;
+-- Supabase grants EXECUTE to anon and authenticated by name, so revoking from PUBLIC alone is not enough.
+REVOKE ALL ON FUNCTION public.run_subscription_reminders() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.run_subscription_reminders() TO service_role;
 
 -- Schedule daily check at 08:00 UTC if pg_cron is enabled on this Supabase project
@@ -7695,4 +7713,55 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public.approve_proof_batch(UUID, TEXT) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.approve_proof_batch(UUID, TEXT) TO authenticated;
+
+-- Changing the current term, or starting a session, happens in one step so a dropped
+-- connection can never leave a school with no current term, or with two.
+-- These run as the caller, so the existing admin-only policies on both tables still apply.
+CREATE OR REPLACE FUNCTION public.set_current_term(p_term_id UUID)
+RETURNS VOID LANGUAGE plpgsql SECURITY INVOKER SET search_path = public AS $$
+DECLARE
+  v_term public.terms%ROWTYPE;
+BEGIN
+  SELECT * INTO v_term FROM public.terms WHERE id = p_term_id;
+  IF NOT FOUND OR NOT public.is_school_admin(v_term.school_id) THEN
+    RAISE EXCEPTION 'Only school administrators can change the current term';
+  END IF;
+  UPDATE public.academic_sessions SET is_current = (id = v_term.session_id)
+  WHERE school_id = v_term.school_id AND is_current IS DISTINCT FROM (id = v_term.session_id);
+  UPDATE public.terms SET is_current = (id = v_term.id)
+  WHERE school_id = v_term.school_id AND is_current IS DISTINCT FROM (id = v_term.id);
+  IF NOT EXISTS (SELECT 1 FROM public.terms WHERE id = v_term.id AND is_current) THEN
+    RAISE EXCEPTION 'The current term could not be changed';
+  END IF;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.set_current_term(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.set_current_term(UUID) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.create_academic_session(
+  p_school_id UUID, p_name TEXT, p_start_date DATE, p_end_date DATE
+)
+RETURNS UUID LANGUAGE plpgsql SECURITY INVOKER SET search_path = public AS $$
+DECLARE
+  v_session UUID;
+  v_first_term UUID;
+BEGIN
+  IF NOT public.is_school_admin(p_school_id) THEN
+    RAISE EXCEPTION 'Only school administrators can create a session';
+  END IF;
+  INSERT INTO public.academic_sessions (school_id, name, start_date, end_date)
+  VALUES (p_school_id, trim(p_name), p_start_date, p_end_date)
+  RETURNING id INTO v_session;
+  INSERT INTO public.terms (school_id, session_id, name, term_order, start_date, end_date)
+  VALUES
+    (p_school_id, v_session, 'First Term', 1, p_start_date, p_end_date),
+    (p_school_id, v_session, 'Second Term', 2, p_start_date, p_end_date),
+    (p_school_id, v_session, 'Third Term', 3, p_start_date, p_end_date);
+  SELECT id INTO v_first_term FROM public.terms WHERE session_id = v_session AND term_order = 1;
+  PERFORM public.set_current_term(v_first_term);
+  RETURN v_session;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.create_academic_session(UUID, TEXT, DATE, DATE) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.create_academic_session(UUID, TEXT, DATE, DATE) TO authenticated;
 NOTIFY pgrst, 'reload schema';

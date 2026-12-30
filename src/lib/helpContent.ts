@@ -102,9 +102,9 @@ export const HELP_ARTICLES: HelpArticle[] = [
     id: 'admin-assign-fees',
     role: 'admin',
     title: 'Assign fees by section',
-    summary: 'Bill Nursery, Primary, JSS, or SSS students in one go.',
+    summary: 'Bill early years (Crèche to Nursery), Primary, or Secondary students in one go.',
     tab: 'fees',
-    keywords: 'bill invoice assign section class primary jss sss',
+    keywords: 'bill invoice assign section class creche kg kindergarten nursery primary jss sss',
     steps: [
       'Open Fees & Payments and go to the assign section.',
       'Select the fee item, the active term, and the section or class.',

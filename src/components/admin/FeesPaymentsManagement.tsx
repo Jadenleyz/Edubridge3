@@ -1473,7 +1473,7 @@ export function FeesPaymentsManagement() {
               className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
             >
               <option value="all">All students</option>
-              <option value="nursery">Nursery only</option>
+              <option value="nursery">Early years only (Crèche to Nursery)</option>
               <option value="primary">Primary only</option>
               <option value="secondary">Secondary only (JSS + SSS)</option>
               <option value="class">One class</option>

@@ -1,19 +1,5 @@
 import { parentInviteWhatsAppHref } from './inviteMessage';
-import { normalizeLevels, type LevelKey, type StandardClassSpec } from './school';
-
-const LEVEL_CLASSES: Record<LevelKey, string[]> = {
-  nursery: ['Nursery 1', 'Nursery 2', 'Nursery 3'],
-  primary: ['Primary 1', 'Primary 2', 'Primary 3', 'Primary 4', 'Primary 5', 'Primary 6'],
-  jss: ['JSS 1', 'JSS 2', 'JSS 3'],
-  sss: ['SSS 1', 'SSS 2', 'SSS 3'],
-};
-
-const LEVEL_START_ORDER: Record<LevelKey, number> = {
-  nursery: 1,
-  primary: 10,
-  jss: 20,
-  sss: 30,
-};
+import { standardClassesForLevels, type LevelKey, type StandardClassSpec } from './school';
 
 const ARM_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 const NOISE_WORDS = new Set(['of', 'the', 'and', 'for', 'in', 'at']);
@@ -69,25 +55,9 @@ export function suggestAcademicSession(now: Date = new Date()): {
  * `extraArms = 0` creates arm `A`; `extraArms = 1` creates arms `A`, `B`; capped at 6 arms (`A`–`F`).
  */
 export function buildClassesWithArms(levels: LevelKey[], extraArms = 0): StandardClassSpec[] {
-  const ordered = normalizeLevels(levels);
   const armCount = Math.max(1, Math.min(ARM_LETTERS.length, 1 + Math.max(0, Math.floor(extraArms))));
   const arms = ARM_LETTERS.slice(0, armCount);
-  const rows: StandardClassSpec[] = [];
-
-  for (const level of ordered) {
-    const baseOrder = LEVEL_START_ORDER[level];
-    LEVEL_CLASSES[level].forEach((name, idx) => {
-      for (const arm of arms) {
-        rows.push({
-          name,
-          level_category: level,
-          level_order: baseOrder + idx,
-          arm,
-        });
-      }
-    });
-  }
-  return rows;
+  return standardClassesForLevels(levels).flatMap((spec) => arms.map((arm) => ({ ...spec, arm })));
 }
 
 export function buildParentWhatsAppInvite(params: {

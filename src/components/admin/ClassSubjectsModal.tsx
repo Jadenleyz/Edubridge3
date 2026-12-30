@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { levelOfClass, type LevelKey } from '../../lib/school';
 import { requireSupabase } from '../../lib/supabase';
 import type { SchoolClass, Subject } from '../../types/database';
 import { Modal } from '../ui/Primitives';
@@ -7,7 +8,11 @@ import { useToast } from '../ui/Toast';
 const COMMON = ['English Language', 'Mathematics', 'Basic Science', 'Social Studies', 'Civic Education', 'Computer Studies'];
 
 const JUNIOR = ['English Language', 'Mathematics', 'Basic Science', 'Basic Technology', 'Social Studies', 'Civic Education', 'Business Studies', 'Computer Studies', 'Agricultural Science'];
-const USUAL: Record<string, string[]> = {
+const EARLY = ['Literacy', 'Numeracy', 'Social Habits', 'Rhymes', 'Creative Arts'];
+const USUAL: Record<LevelKey, string[]> = {
+  creche: ['Social Habits', 'Rhymes', 'Creative Arts'],
+  prenursery: EARLY,
+  kg: EARLY,
   nursery: ['Literacy', 'Numeracy', 'Elementary Science', 'Social Habits', 'Rhymes', 'Creative Arts'],
   primary: ['English Language', 'Mathematics', 'Basic Science', 'Social Studies', 'Civic Education', 'Computer Studies', 'Creative Arts', 'Verbal Reasoning', 'Quantitative Reasoning'],
   jss: JUNIOR,
@@ -58,8 +63,8 @@ export function ClassSubjectsModal({
       const mine = (links.data || []).filter((l) => l.class_id === applyTo);
       const current = list.filter((x) => mine.some((l) => l.subject_id === x.id)).map((x) => x.name);
       // A class with nothing yet starts with the usual subjects for its level.
-      const level = classes.find((c) => c.id === applyTo)?.level_category;
-      setPicked(current.length || !level ? current : USUAL[level] || []);
+      const cls = classes.find((c) => c.id === applyTo);
+      setPicked(current.length || !cls ? current : USUAL[levelOfClass(cls)]);
     });
     return () => {
       live = false;
@@ -75,7 +80,7 @@ export function ClassSubjectsModal({
     try {
       const sb = requireSupabase();
       const chosen = [...picked, ...typed.split(',').map((t) => t.trim()).filter(Boolean)];
-      const wanted = [...new Set(byLevel ? classes.flatMap((c) => USUAL[c.level_category] || []) : chosen)];
+      const wanted = [...new Set(byLevel ? classes.flatMap((c) => USUAL[levelOfClass(c)]) : chosen)];
       const known = new Map(subjects.map((s) => [s.name.toLowerCase(), s.id]));
       const missing = wanted.filter((n) => !known.has(n.toLowerCase()));
       if (missing.length) {
@@ -96,7 +101,7 @@ export function ClassSubjectsModal({
       const classIds = applyTo === 'all' ? classes.map((c) => c.id) : [applyTo];
       const rows = byLevel
         ? classes.flatMap((c) =>
-            (USUAL[c.level_category] || []).map((n) => ({ school_id: schoolId, class_id: c.id, subject_id: known.get(n.toLowerCase()) as string }))
+            USUAL[levelOfClass(c)].map((n) => ({ school_id: schoolId, class_id: c.id, subject_id: known.get(n.toLowerCase()) as string }))
           )
         : classIds.flatMap((class_id) => ids.map((subject_id) => ({ school_id: schoolId, class_id, subject_id })));
       if (rows.length) {

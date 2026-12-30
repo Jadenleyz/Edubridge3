@@ -5,6 +5,20 @@
       "main": true
     }
   },
+  "redirects": [
+    {
+      "source": "/:path((?!api/|assets/|robots\\.txt$|sitemap\\.xml$|offline\\.html$|manifest\\.webmanifest$|sw\\.js$|push-sw\\.js$|favicon\\.svg$|apple-touch-icon\\.png$|pwa-.*\\.png$|\\.well-known/).*)",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(?:WhatsApp|facebookexternalhit|Facebot|TelegramBot|Twitterbot|LinkedInBot|Slackbot|Discordbot|SkypeUriPreview).*"
+        }
+      ],
+      "destination": "/api/preview?path=:path",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/((?!api/|assets/|robots\\.txt$|sitemap\\.xml$|offline\\.html$|manifest\\.webmanifest$|sw\\.js$|push-sw\\.js$|favicon\\.svg$|apple-touch-icon\\.png$|pwa-.*\\.png$|\\.well-known/).*)",

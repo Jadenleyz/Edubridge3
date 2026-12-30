@@ -16,7 +16,7 @@ const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\
 
 export default defineConfig(({mode}) => {
   const env = loadEnv(mode, process.cwd(), '');
-  const rawSchoolName = env.VITE_SCHOOL_NAME?.trim() || 'Demo School';
+  const rawSchoolName = env.VITE_SCHOOL_NAME?.trim() || 'School Portal';
   const rawShortName =
     env.VITE_SCHOOL_SHORT_NAME?.trim() ||
     (rawSchoolName.length <= 12 ? rawSchoolName : rawSchoolName.replace(/\s+/g, '').slice(0, 12));

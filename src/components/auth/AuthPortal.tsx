@@ -6,6 +6,7 @@ import {
   getCurrentHostname,
   isEphemeralHost,
   registerSchoolWorkspaceWithDomain,
+  authReturnUrl,
 } from '../../lib/school';
 import { applyThemeConfig, persistAndApplyTheme } from '../../lib/brand';
 import { DEFAULT_THEME, loadCachedTheme } from '../../lib/themes';
@@ -124,7 +125,7 @@ export function AuthPortal({
         email: email.trim(),
         password,
         options: {
-          emailRedirectTo: window.location.origin,
+          emailRedirectTo: authReturnUrl(),
           data: {
             full_name: adminName.trim(),
             phone: phone.trim(),
@@ -180,7 +181,7 @@ export function AuthPortal({
     setBusy(true);
     try {
       const { error } = await requireSupabase().auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: window.location.origin,
+        redirectTo: authReturnUrl(),
       });
       if (error) throw error;
       notify('success', 'Reset link sent', 'Check your email for password recovery instructions.');

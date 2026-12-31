@@ -7554,6 +7554,22 @@ CREATE TRIGGER trg_allowed_school_domain
   BEFORE INSERT OR UPDATE OF domain ON public.schools
   FOR EACH ROW EXECUTE FUNCTION public.enforce_allowed_school_domain();
 
+-- Where sign-up and password emails may send someone: approved addresses and schools that already exist.
+-- Answers yes or no only, so the list itself stays private.
+CREATE OR REPLACE FUNCTION public.is_school_address(p_hostname TEXT)
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.allowed_school_domains a
+    WHERE lower(trim(p_hostname)) = a.domain
+       OR (a.domain LIKE '*.%' AND lower(trim(p_hostname)) ~ ('^[a-z0-9-]+' || replace(substr(a.domain, 2), '.', '\.') || '$'))
+  ) OR EXISTS (
+    SELECT 1 FROM public.schools s
+    WHERE trim(s.domain) <> '' AND lower(trim(s.domain)) = lower(trim(p_hostname))
+  );
+$$;
+REVOKE ALL ON FUNCTION public.is_school_address(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.is_school_address(TEXT) TO anon, authenticated;
+
 -- Subjects offered by each class (independent of which teacher takes them).
 CREATE TABLE IF NOT EXISTS public.class_subjects (
   school_id UUID NOT NULL REFERENCES public.schools(id) ON DELETE CASCADE,

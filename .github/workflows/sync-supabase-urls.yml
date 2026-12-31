@@ -62,15 +62,17 @@ jobs:
           jq -r '.[].domain' <<<"$saved"
           if [[ "$(jq 'length' <<<"$saved")" == "0" ]]; then echo "::error::No addresses were saved"; exit 1; fi
 
-          # 2. Auth redirect URLs (existing entries are kept)
+          # 2. Auth redirect URLs. Supabase allows 2,048 characters, too few to list every school, so emails return
+          # to one address that sends people on to their own school (api/auth-return.js). Schools already listed stay
+          # for phones on an older version of the app, without the "/**" copies this job used to add.
           current=$(call "$api/config/auth" | jq -r '.uri_allow_list // ""')
           merged=$(jq -rn --argjson o "$origins" --arg cur "$current" '
-            ($cur | split(",") | map(select(length > 0))) as $old
-            | ($o | map(select(. != "https://*.vercel.app")) | map(., . + "/**")) as $new
-            | ($old + $new) | unique | join(",")')
-          if jq -e 'index("https://*.vercel.app")' <<<"$origins" >/dev/null; then
-            echo "::warning::https://*.vercel.app was not added to redirect URLs (it would allow anyone's Vercel site). List each school address."
-          fi
+            "https://edubridge-murex.vercel.app/**" as $return
+            | ($cur | split(",") | map(select(length > 0))) as $old
+            | ($old | map(select(. as $u | $u == $return or ($u | endswith("/**") | not)
+                or (($u | rtrimstr("/**")) as $bare | ($old | index($bare)) == null)))) + [$return]
+            | unique | join(",")')
+          if (( ${#merged} > 2048 )); then echo "::error::The redirect list is ${#merged} characters. Supabase allows 2048."; exit 1; fi
 
           echo "Saving $(tr ',' '\n' <<<"$merged" | wc -l) redirect URLs (${#merged} characters)."
           body=$(jq -cn --arg list "$merged" --arg site "${SITE_URL%/}" '{uri_allow_list: $list} + (if $site != "" then {site_url: $site} else {} end)')

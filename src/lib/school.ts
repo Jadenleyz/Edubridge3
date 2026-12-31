@@ -172,6 +172,16 @@ export function isEphemeralHost(hostname: string): boolean {
   return /^ais-(dev|pre)-/.test(host);
 }
 
+/** The one site Supabase sends every school's sign-up and password emails back to. See api/auth-return.js. */
+const AUTH_RETURN_ORIGIN = 'https://edubridge-murex.vercel.app';
+
+/** Address to give Supabase for links in emails, so they end up on this school's own site. */
+export function authReturnUrl(origin: string = window.location.origin): string {
+  const { protocol, hostname } = new URL(origin);
+  if (protocol !== 'https:' || isEphemeralHost(hostname)) return origin;
+  return `${AUTH_RETURN_ORIGIN}/api/auth-return?to=${hostname}`;
+}
+
 export function identityStorageKey(hostname?: string | null, slug?: string | null): string {
   const host = read(hostname).toLowerCase() || getCurrentHostname();
   const cleanSlug = read(slug).toLowerCase() || SCHOOL_SLUG;

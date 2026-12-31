@@ -3,11 +3,20 @@ import { sanitizeSiteConfig, type SiteConfig } from './siteConfig';
 
 const read = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
-export type LevelKey = 'nursery' | 'primary' | 'jss' | 'sss';
-export const ALL_LEVELS: LevelKey[] = ['nursery', 'primary', 'jss', 'sss'];
+export type LevelKey = 'creche' | 'prenursery' | 'kg' | 'nursery' | 'primary' | 'jss' | 'sss';
+export const ALL_LEVELS: LevelKey[] = ['creche', 'prenursery', 'kg', 'nursery', 'primary', 'jss', 'sss'];
+
+/**
+ * What the database stores on classes and subjects. Crèche, Pre-Nursery and KG are saved under
+ * 'nursery', so section fees and the database rules cover them without a schema change.
+ */
+export type LevelCategory = 'nursery' | 'primary' | 'jss' | 'sss';
 
 export const LEVEL_LABELS: Record<LevelKey, string> = {
-  nursery: 'Nursery',
+  creche: 'Crèche',
+  prenursery: 'Pre-Nursery',
+  kg: 'Kindergarten (KG 1–2)',
+  nursery: 'Nursery (1–3)',
   primary: 'Primary (1–6)',
   jss: 'Junior Secondary (JSS 1–3)',
   sss: 'Senior Secondary (SSS 1–3)',
@@ -58,19 +67,55 @@ export interface DerivedSchoolMeta {
   educationLabel: string;
 }
 
-const LEVEL_CLASSES: Record<LevelKey, string[]> = {
+export const LEVEL_CLASSES: Record<LevelKey, string[]> = {
+  creche: ['Crèche'],
+  prenursery: ['Pre-Nursery'],
+  kg: ['KG 1', 'KG 2'],
   nursery: ['Nursery 1', 'Nursery 2', 'Nursery 3'],
   primary: ['Primary 1', 'Primary 2', 'Primary 3', 'Primary 4', 'Primary 5', 'Primary 6'],
   jss: ['JSS 1', 'JSS 2', 'JSS 3'],
   sss: ['SSS 1', 'SSS 2', 'SSS 3'],
 };
 
+/** Existing schools already have Nursery 1 at 1, so the younger classes sort below it. */
 const LEVEL_START_ORDER: Record<LevelKey, number> = {
+  creche: -5,
+  prenursery: -4,
+  kg: -3,
   nursery: 1,
   primary: 10,
   jss: 20,
   sss: 30,
 };
+
+export function categoryForLevel(level: LevelKey): LevelCategory {
+  return level === 'creche' || level === 'prenursery' || level === 'kg' ? 'nursery' : level;
+}
+
+/** Database categories for the levels a school offers, without repeats. */
+export function categoriesForLevels(levels: LevelKey[]): LevelCategory[] {
+  return [...new Set(levels.map(categoryForLevel))];
+}
+
+export const CATEGORY_LABELS: Record<LevelCategory, string> = {
+  nursery: 'Early years (Crèche to Nursery)',
+  primary: LEVEL_LABELS.primary,
+  jss: LEVEL_LABELS.jss,
+  sss: LEVEL_LABELS.sss,
+};
+
+/** The precise level of a saved class. Early-years classes are told apart by name. */
+export function levelOfClass(cls: { name: string; level_category: LevelCategory }): LevelKey {
+  if (cls.level_category !== 'nursery') return cls.level_category;
+  const name = cls.name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  if (/\bcreche\b/.test(name)) return 'creche';
+  if (/\bpre[\s-]*nursery\b/.test(name)) return 'prenursery';
+  if (/\bk\.?\s*g\b|\bkg\s*\d|\bkindergarten\b/.test(name)) return 'kg';
+  return 'nursery';
+}
 
 export function normalizeLevels(input: unknown, fallback: LevelKey[] = ['primary', 'jss', 'sss']): LevelKey[] {
   const list = Array.isArray(input)
@@ -125,6 +170,16 @@ export function isEphemeralHost(hostname: string): boolean {
   if (!host) return true;
   if (host === 'localhost' || host === '127.0.0.1' || host.endsWith('.local')) return true;
   return /^ais-(dev|pre)-/.test(host);
+}
+
+/** The one site Supabase sends every school's sign-up and password emails back to. See api/auth-return.js. */
+const AUTH_RETURN_ORIGIN = 'https://edubridge-murex.vercel.app';
+
+/** Address to give Supabase for links in emails, so they end up on this school's own site. */
+export function authReturnUrl(origin: string = window.location.origin): string {
+  const { protocol, hostname } = new URL(origin);
+  if (protocol !== 'https:' || isEphemeralHost(hostname)) return origin;
+  return `${AUTH_RETURN_ORIGIN}/api/auth-return?to=${hostname}`;
 }
 
 export function identityStorageKey(hostname?: string | null, slug?: string | null): string {
@@ -309,6 +364,36 @@ export function deriveSchoolMeta(identity: Pick<PublicSchoolIdentity, 'levels' |
   const termCount = identity.termCount >= 1 && identity.termCount <= 3 ? identity.termCount : 3;
 
   const infoMap: Record<LevelKey, SchoolProgrammeInfo> = {
+    creche: {
+      key: 'creche',
+      classes: LEVEL_CLASSES.creche,
+      title: 'Crèche',
+      levels: 'Crèche',
+      start: 'Crèche',
+      end: 'Crèche',
+      label: 'Crèche',
+      text: 'Gentle, attentive care for babies and toddlers, with time to play, rest and explore.',
+    },
+    prenursery: {
+      key: 'prenursery',
+      classes: LEVEL_CLASSES.prenursery,
+      title: 'Pre-Nursery',
+      levels: 'Pre-Nursery',
+      start: 'Pre-Nursery',
+      end: 'Pre-Nursery',
+      label: 'Pre-Nursery',
+      text: 'First steps into school life through songs, stories, play and simple routines.',
+    },
+    kg: {
+      key: 'kg',
+      classes: LEVEL_CLASSES.kg,
+      title: 'Kindergarten',
+      levels: 'KG 1 – 2',
+      start: 'KG 1',
+      end: 'KG 2',
+      label: 'Kindergarten',
+      text: 'Early letters, numbers and social skills, taught through play and hands-on activities.',
+    },
     nursery: {
       key: 'nursery',
       classes: LEVEL_CLASSES.nursery,
@@ -358,7 +443,9 @@ export function deriveSchoolMeta(identity: Pick<PublicSchoolIdentity, 'levels' |
       : `${programmes[0].start} – ${programmes[programmes.length - 1].end}`;
 
   const parts: string[] = [];
-  if (levels.includes('nursery')) parts.push('Nursery');
+  if (levels.includes('creche')) parts.push('Crèche');
+  if (levels.includes('nursery') || levels.includes('prenursery')) parts.push('Nursery');
+  else if (levels.includes('kg')) parts.push('Kindergarten');
   if (levels.includes('primary')) parts.push('Primary');
   if (levels.includes('jss') || levels.includes('sss')) parts.push('Secondary');
   const joined =
@@ -377,7 +464,7 @@ export function deriveSchoolMeta(identity: Pick<PublicSchoolIdentity, 'levels' |
 
 export interface StandardClassSpec {
   name: string;
-  level_category: LevelKey;
+  level_category: LevelCategory;
   level_order: number;
   arm: string;
 }
@@ -390,7 +477,7 @@ export function standardClassesForLevels(levels: LevelKey[]): StandardClassSpec[
     LEVEL_CLASSES[level].forEach((name, idx) => {
       rows.push({
         name,
-        level_category: level,
+        level_category: categoryForLevel(level),
         level_order: baseOrder + idx,
         arm: 'A',
       });
@@ -400,7 +487,7 @@ export function standardClassesForLevels(levels: LevelKey[]): StandardClassSpec[
 }
 
 export function levelCategoryToSchoolType(levels: LevelKey[]): 'primary' | 'secondary' | 'combined' {
-  const hasEarly = levels.includes('nursery') || levels.includes('primary');
+  const hasEarly = categoriesForLevels(levels).some((c) => c === 'nursery' || c === 'primary');
   const hasSec = levels.includes('jss') || levels.includes('sss');
   if (hasEarly && !hasSec) return 'primary';
   if (!hasEarly && hasSec) return 'secondary';

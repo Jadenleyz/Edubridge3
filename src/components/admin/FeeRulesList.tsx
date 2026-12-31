@@ -31,7 +31,7 @@ export function FeeRulesList({ schoolId, termId }: { schoolId: string; termId: s
       {rules.map((r) => (
         <div key={r.id} className="flex items-center justify-between gap-2 text-xs text-slate-700">
           <span>
-            {r.fee_category?.name} · {r.audience} · {Number(r.amount_due).toLocaleString()}
+            {r.fee_category?.name} · {r.audience === 'nursery' ? 'early years' : r.audience} · {Number(r.amount_due).toLocaleString()}
           </span>
           <button
             type="button"

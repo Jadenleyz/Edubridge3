@@ -25,7 +25,7 @@ export interface School {
   hero_image_url?: string | null;
   /** Public website content; read it through sanitizeSiteConfig(). */
   site_config?: unknown;
-  levels?: Array<'nursery' | 'primary' | 'jss' | 'sss'>;
+  levels?: Array<'creche' | 'prenursery' | 'kg' | 'nursery' | 'primary' | 'jss' | 'sss'>;
   exam_names?: string | null;
   term_count?: number;
   onboarding_completed?: boolean;

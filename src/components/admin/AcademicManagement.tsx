@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Award, CheckCircle2, Eye, FileText, Plus, Printer, RotateCcw, Save, Send } from 'lucide-react';
 import { useAuth, useSchool } from '../../context/AuthContext';
 import { calculateGrade, formatDateTime } from '../../lib/formatters';
-import { LEVEL_LABELS, type LevelKey } from '../../lib/school';
+import { CATEGORY_LABELS, categoriesForLevels, type LevelCategory } from '../../lib/school';
 import {
   cellTotal,
   clearLocalScoreDraft,
@@ -104,7 +104,7 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
   const [examStart, setExamStart] = useState('');
   const [subjName, setSubjName] = useState('');
   const [subjCode, setSubjCode] = useState('');
-  const [subjLevel, setSubjLevel] = useState<'all' | LevelKey>('all');
+  const [subjLevel, setSubjLevel] = useState<'all' | LevelCategory>('all');
   const [sessName, setSessName] = useState('2026/2027');
   const [sessStart, setSessStart] = useState('');
   const [sessEnd, setSessEnd] = useState('');
@@ -1582,13 +1582,13 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
               <label className="block text-xs font-medium text-slate-700">Level</label>
               <select
                 value={subjLevel}
-                onChange={(e) => setSubjLevel(e.target.value as 'all' | LevelKey)}
+                onChange={(e) => setSubjLevel(e.target.value as 'all' | LevelCategory)}
                 className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
               >
                 <option value="all">All Active Levels</option>
-                {meta.levels.map((lv) => (
+                {categoriesForLevels(meta.levels).map((lv) => (
                   <option key={lv} value={lv}>
-                    {LEVEL_LABELS[lv]}
+                    {CATEGORY_LABELS[lv]}
                   </option>
                 ))}
               </select>

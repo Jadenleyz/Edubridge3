@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  categoriesForLevels,
   deriveSchoolMeta,
   isEphemeralHost,
+  levelOfClass,
   normalizeLevels,
   resolveSchoolFromRecords,
   standardClassesForLevels,
@@ -115,5 +117,40 @@ describe('deriveSchoolMeta & standardClassesForLevels', () => {
       { name: 'JSS 2', level_category: 'jss', level_order: 21, arm: 'A' },
       { name: 'JSS 3', level_category: 'jss', level_order: 22, arm: 'A' },
     ]);
+  });
+});
+
+describe('crèche, pre-nursery and KG', () => {
+  const early = normalizeLevels(['nursery', 'kg', 'primary', 'creche', 'prenursery']);
+
+  it('orders the early years before nursery', () => {
+    expect(early).toEqual(['creche', 'prenursery', 'kg', 'nursery', 'primary']);
+    const specs = standardClassesForLevels(early);
+    expect(specs.slice(0, 5).map((c) => c.name)).toEqual(['Crèche', 'Pre-Nursery', 'KG 1', 'KG 2', 'Nursery 1']);
+    const orders = specs.map((c) => c.level_order);
+    expect(orders).toEqual([...orders].sort((a, b) => a - b));
+    expect(new Set(orders).size).toBe(orders.length);
+  });
+
+  it('saves them under the nursery category the database accepts', () => {
+    expect(categoriesForLevels(early)).toEqual(['nursery', 'primary']);
+    expect(standardClassesForLevels(['creche', 'kg']).every((c) => c.level_category === 'nursery')).toBe(true);
+  });
+
+  it('recognises every standard class, and common spellings, by name', () => {
+    for (const level of early) {
+      for (const cls of standardClassesForLevels([level])) expect(levelOfClass(cls)).toBe(level);
+    }
+    const of = (name: string) => levelOfClass({ name, level_category: 'nursery' });
+    expect(['Creche', 'CRÈCHE 2', 'Pre Nursery', 'Prenursery', 'KG1', 'K.G 2', 'Kindergarten', 'Reception'].map(of)).toEqual([
+      'creche', 'creche', 'prenursery', 'prenursery', 'kg', 'kg', 'kg', 'nursery',
+    ]);
+  });
+
+  it('describes the school on its public pages', () => {
+    const meta = deriveSchoolMeta({ levels: early, exams: '', termCount: 3 });
+    expect(meta.educationLabel).toBe('Crèche, Nursery & Primary Education');
+    expect(meta.levelRange).toBe('Crèche – Primary 6');
+    expect(meta.admissionClassOptions).toContain('KG 2');
   });
 });

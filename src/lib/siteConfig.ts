@@ -14,6 +14,9 @@ export type SiteHeroStyle = 'panel' | 'photo' | 'logo';
 export type SiteTypeface = 'modern' | 'classic' | 'portal';
 export type SocialKey = 'facebook' | 'instagram' | 'tiktok' | 'youtube' | 'x';
 
+/** Same keys as LevelKey in school.ts, which imports this file. */
+const PROGRAMME_KEYS = ['creche', 'prenursery', 'kg', 'nursery', 'primary', 'jss', 'sss'] as const;
+
 export interface SiteConfig {
   hero: { style: SiteHeroStyle; headline: string; subtitle: string; applyLabel: string };
   typeface: SiteTypeface;
@@ -23,7 +26,7 @@ export interface SiteConfig {
   home: Array<{ id: HomeBlockId; show: boolean }>;
   facts: Array<{ value: string; label: string }>;
   about: { heading: string; text: string; points: Array<{ title: string; text: string }> };
-  programmes: { heading: string; notes: Partial<Record<'nursery' | 'primary' | 'jss' | 'sss', string>> };
+  programmes: { heading: string; notes: Partial<Record<(typeof PROGRAMME_KEYS)[number], string>> };
   welcome: { heading: string; message: string; name: string; role: string; photoUrl: string };
   gallery: { heading: string; photos: Array<{ url: string; caption: string }> };
   news: { heading: string; items: Array<{ title: string; date: string; text: string }> };
@@ -186,7 +189,7 @@ export function sanitizeSiteConfig(input: unknown): SiteConfig {
   };
 
   const cleanNotes: SiteConfig['programmes']['notes'] = {};
-  for (const key of ['nursery', 'primary', 'jss', 'sss'] as const) {
+  for (const key of PROGRAMME_KEYS) {
     const value = text(notes[key], 300);
     if (value.trim()) cleanNotes[key] = value;
   }

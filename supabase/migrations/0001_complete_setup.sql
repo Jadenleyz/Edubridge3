@@ -1668,16 +1668,32 @@ $$;
 
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES
-  ('student-avatars', 'student-avatars', TRUE, 5242880, ARRAY['image/jpeg','image/png','image/webp']),
+  ('student-avatars', 'student-avatars', FALSE, 5242880, ARRAY['image/jpeg','image/png','image/webp']),
   ('school-logos', 'school-logos', TRUE, 5242880, ARRAY['image/jpeg','image/png','image/webp','image/svg+xml']),
   ('lesson-materials', 'lesson-materials', FALSE, 15728640, ARRAY['application/pdf','image/jpeg','image/png','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document']),
   ('assignment-submissions', 'assignment-submissions', FALSE, 15728640, ARRAY['application/pdf','image/jpeg','image/png'])
 ON CONFLICT (id) DO NOTHING;
 
+-- Student photos used to be public. Make the bucket private on existing projects too.
+UPDATE storage.buckets SET public = FALSE WHERE id = 'student-avatars' AND public;
+
 -- Storage RLS Policies (Folder prefix is school_id/)
 DROP POLICY IF EXISTS storage_public_read_avatars ON storage.objects;
 CREATE POLICY storage_public_read_avatars ON storage.objects FOR SELECT
-  USING (bucket_id IN ('student-avatars', 'school-logos'));
+  USING (bucket_id = 'school-logos');
+
+-- A photo is visible to whoever may read that student's record: the lookup on students follows its own
+-- access rules. The school check stops one school pointing a record at another school's file.
+DROP POLICY IF EXISTS storage_student_photos_read ON storage.objects;
+CREATE POLICY storage_student_photos_read ON storage.objects FOR SELECT TO authenticated
+  USING (
+    bucket_id = 'student-avatars'
+    AND EXISTS (
+      SELECT 1 FROM public.students s
+      WHERE s.school_id::text = split_part(objects.name, '/', 1)
+        AND right(s.photo_url, length(objects.name) + 1) = '/' || objects.name
+    )
+  );
 
 DROP POLICY IF EXISTS storage_admin_manage_school_assets ON storage.objects;
 CREATE POLICY storage_admin_manage_school_assets ON storage.objects FOR ALL
@@ -7537,6 +7553,22 @@ DROP TRIGGER IF EXISTS trg_allowed_school_domain ON public.schools;
 CREATE TRIGGER trg_allowed_school_domain
   BEFORE INSERT OR UPDATE OF domain ON public.schools
   FOR EACH ROW EXECUTE FUNCTION public.enforce_allowed_school_domain();
+
+-- Where sign-up and password emails may send someone: approved addresses and schools that already exist.
+-- Answers yes or no only, so the list itself stays private.
+CREATE OR REPLACE FUNCTION public.is_school_address(p_hostname TEXT)
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.allowed_school_domains a
+    WHERE lower(trim(p_hostname)) = a.domain
+       OR (a.domain LIKE '*.%' AND lower(trim(p_hostname)) ~ ('^[a-z0-9-]+' || replace(substr(a.domain, 2), '.', '\.') || '$'))
+  ) OR EXISTS (
+    SELECT 1 FROM public.schools s
+    WHERE trim(s.domain) <> '' AND lower(trim(s.domain)) = lower(trim(p_hostname))
+  );
+$$;
+REVOKE ALL ON FUNCTION public.is_school_address(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.is_school_address(TEXT) TO anon, authenticated;
 
 -- Subjects offered by each class (independent of which teacher takes them).
 CREATE TABLE IF NOT EXISTS public.class_subjects (

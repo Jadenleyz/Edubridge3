@@ -40,7 +40,7 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
 
 export function requireSupabase(): SupabaseClient {
   if (!supabase) {
-    throw new Error('The portal is not available right now. Please try again later.');
+    throw new Error('EduBridge is not available right now. Please try again later.');
   }
   return supabase;
 }

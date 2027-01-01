@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
-import { Building2, Clock, LogOut, RefreshCw, ShieldAlert, WifiOff } from 'lucide-react';
+import { Building2, Clock, RefreshCw, ShieldAlert, WifiOff } from 'lucide-react';
 import { AuthPortal } from './components/auth/AuthPortal';
 import { ParentInviteScreen } from './components/auth/ParentInviteScreen';
 import { ResetPasswordScreen } from './components/auth/ResetPasswordScreen';
@@ -7,12 +7,13 @@ import { FirstRunSchoolWizard } from './components/setup/FirstRunSchoolWizard';
 import { TeacherInviteScreen } from './components/auth/TeacherInviteScreen';
 import { SupabaseSetupWizard } from './components/setup/SupabaseSetupWizard';
 import { AdmissionsPage } from './components/site/AdmissionsPage';
+import { useAppSurface } from './components/layout/Band';
 import { PublicSite, type SitePage } from './components/site/PublicSite';
 import { NotificationPrompt } from './components/ui/NotificationPrompt';
 import { PWAUpdatePrompt } from './components/ui/PWAUpdatePrompt';
 import { SuspendedScreen } from './components/subscription/SubscriptionGate';
 import { PlatformOwnerPage } from './components/platform/PlatformOwnerPage';
-import { SchoolMark } from './components/ui/SchoolMark';
+import { Fold } from './components/ui/Fold';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import { ToastProvider, useToast } from './components/ui/Toast';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -36,9 +37,9 @@ const ParentDashboard = lazy(() =>
 
 function LoadingScreen({ message = 'Loading workspace...' }: { message?: string }) {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-brand-page px-4">
-      <div className="h-9 w-9 animate-spin rounded-full border-3 border-slate-200 border-t-blue-600" />
-      <p className="mt-3 text-xs font-medium text-slate-600">{message}</p>
+    <div className="flex min-h-screen flex-col items-center justify-center bg-white px-4">
+      <div className="h-9 w-9 animate-spin rounded-full border-3 border-slate-200 border-t-accent" />
+      <p className="mt-3 text-sm text-slate-600">{message}</p>
     </div>
   );
 }
@@ -58,19 +59,20 @@ function SiteNotSetUpScreen({
   secondaryLabel?: string;
   onSecondary?: () => void;
 }) {
+  useAppSurface();
   return (
-    <div className="flex min-h-screen items-center justify-center bg-brand-page px-4 py-10">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 text-center sm:p-8">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-brand">
+    <div className="flex min-h-screen items-center justify-center bg-white px-5 py-10">
+      <div className="w-full max-w-md text-center">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-brand">
           <Building2 className="h-6 w-6" />
         </div>
-        <h1 className="mt-4 font-display text-xl font-bold text-slate-900">{title}</h1>
+        <h1 className="mt-4 font-display text-2xl font-bold tracking-tight">{title}</h1>
         <p className="mt-2 text-sm leading-relaxed text-slate-600">{message}</p>
         <div className="mt-6 flex flex-col gap-2.5">
           <button
             type="button"
             onClick={onPrimary}
-            className="min-h-[44px] w-full rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover"
+            className="btn-main w-full"
           >
             {primaryLabel}
           </button>
@@ -78,7 +80,7 @@ function SiteNotSetUpScreen({
             <button
               type="button"
               onClick={onSecondary}
-              className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              className="btn-plain w-full"
             >
               {secondaryLabel}
             </button>
@@ -90,6 +92,7 @@ function SiteNotSetUpScreen({
 }
 
 function PendingSchoolOnboarding({ onOpenAdmissions }: { onOpenAdmissions: () => void }) {
+  useAppSurface();
   const { user, bootstrapStatus, schoolIdentity, refreshWorkspace, signOut } = useAuth();
   const { notify } = useToast();
   const [schoolName, setSchoolName] = useState(schoolIdentity.name);
@@ -98,7 +101,6 @@ function PendingSchoolOnboarding({ onOpenAdmissions }: { onOpenAdmissions: () =>
   const [theme, setTheme] = useState<SchoolThemeConfig>(
     () => loadCachedTheme(getCurrentHostname() || SCHOOL_SLUG) || DEFAULT_THEME
   );
-  const [showThemeStudio, setShowThemeStudio] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -144,20 +146,18 @@ function PendingSchoolOnboarding({ onOpenAdmissions }: { onOpenAdmissions: () =>
 
   if (bootstrapStatus.hasSchool) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-brand-page px-4 py-10">
-        <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 sm:p-8">
+      <div className="flex min-h-screen items-center justify-center bg-white px-5 py-10">
+        <div className="w-full max-w-md">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
             <ShieldAlert className="h-5 w-5" />
           </div>
-          <h1 className="mt-4 text-xl font-bold text-slate-900">Portal account not active yet</h1>
-          <p className="mt-2 text-xs leading-relaxed text-slate-600">
-            Signed in as <span className="font-semibold text-slate-900">{user?.email}</span>, but this email does not
-            have an active membership at{' '}
-            <span className="font-semibold text-slate-900">{bootstrapStatus.schoolName || schoolIdentity.name}</span>.
+          <h1 className="mt-4 text-2xl font-bold tracking-tight">You cannot sign in yet</h1>
+          <p className="mt-2 text-sm leading-relaxed text-slate-600">
+            <span className="font-bold text-slate-900 [overflow-wrap:anywhere]">{user?.email}</span> is not on the list at{' '}
+            {bootstrapStatus.schoolName || schoolIdentity.name}.
           </p>
-          <p className="mt-2 text-xs leading-relaxed text-slate-600">
-            New accounts cannot be created directly from the portal. Please submit an admission query and visit the
-            school office—your account is activated once approved.
+          <p className="mt-2 text-sm leading-relaxed text-slate-600">
+            Apply for admission or visit the school office. They will let you in once you are approved.
           </p>
 
           <div className="mt-5 flex flex-col gap-2.5">
@@ -166,17 +166,16 @@ function PendingSchoolOnboarding({ onOpenAdmissions }: { onOpenAdmissions: () =>
               onClick={() => {
                 void signOut().then(onOpenAdmissions);
               }}
-              className="min-h-[44px] w-full rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover"
+              className="btn-main w-full"
             >
-              Go to Admissions
+              Apply for admission
             </button>
             <button
               type="button"
               onClick={signOut}
-              className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              className="btn-plain w-full"
             >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>Sign Out</span>
+              Sign out
             </button>
           </div>
         </div>
@@ -185,45 +184,45 @@ function PendingSchoolOnboarding({ onOpenAdmissions }: { onOpenAdmissions: () =>
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-brand-page px-4 py-10">
-      <div className={`w-full rounded-xl border border-slate-200 bg-white p-6 sm:p-8 ${showThemeStudio ? 'max-w-3xl' : 'max-w-md'}`}>
-        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+    <div className="flex min-h-screen items-center justify-center bg-white px-5 py-10">
+      <div className="w-full max-w-md">
+        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-brand">
           <Building2 className="h-5 w-5" />
         </div>
-        <h1 className="mt-4 text-xl font-bold text-slate-900">Set Up Your School</h1>
-        <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-          Signed in as <span className="font-semibold text-slate-900">{user?.email}</span>. This creates a dedicated,
-          isolated school workspace for this site. The account that creates it becomes the Head Administrator.
+        <h1 className="mt-4 text-2xl font-bold tracking-tight">Set up your school</h1>
+        <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+          You are signed in as <span className="font-bold text-slate-900 [overflow-wrap:anywhere]">{user?.email}</span>. You will be the
+          head admin of this school.
         </p>
         {(() => {
           const host = getCurrentHostname();
           const label = host && !isEphemeralHost(host) ? host : SCHOOL_SLUG;
           return label ? (
-            <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-medium text-slate-700">
-              Bound link: <span className="font-mono font-semibold text-slate-900">{label}</span>
+            <p className="mt-3 rounded-xl bg-slate-100 p-4 text-sm">
+              Web address: <span className="font-bold [overflow-wrap:anywhere]">{label}</span>
             </p>
           ) : null;
         })()}
 
         <form onSubmit={handleProvision} className="mt-5 space-y-3.5">
           <div>
-            <label className="block text-xs font-medium text-slate-700">School Name</label>
+            <label className="label">School name</label>
             <input
               type="text"
               required
               value={schoolName}
               onChange={(e) => setSchoolName(e.target.value)}
-              placeholder="Demo School"
-              className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
+              
+              className="field mt-1.5"
             />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700">Level</label>
+              <label className="label">Level</label>
               <select
                 value={schoolType}
                 onChange={(e) => setSchoolType(e.target.value as 'primary' | 'secondary' | 'combined')}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+                className="field mt-1.5"
               >
                 <option value="combined">Combined</option>
                 <option value="primary">Primary</option>
@@ -231,57 +230,35 @@ function PendingSchoolOnboarding({ onOpenAdmissions }: { onOpenAdmissions: () =>
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700">State</label>
+              <label className="label">State</label>
               <input
                 type="text"
                 value={stateName}
                 onChange={(e) => setStateName(e.target.value)}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
+                className="field mt-1.5"
               />
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-            <button
-              type="button"
-              onClick={() => setShowThemeStudio((v) => !v)}
-              className="flex w-full items-center justify-between text-left text-xs font-semibold text-slate-800"
-            >
-              <span className="flex items-center gap-2">
-                <span className="h-3.5 w-3.5 rounded-sm border border-black/10" style={{ backgroundColor: theme.brand_primary }} />
-                <span className="h-3.5 w-3.5 rounded-sm border border-black/10" style={{ backgroundColor: theme.brand_accent }} />
-                <span>School Theme &amp; Colors</span>
-              </span>
-              <span className="text-brand">{showThemeStudio ? 'Hide' : 'Customize'}</span>
-            </button>
-            {showThemeStudio && (
-              <div className="mt-3 border-t border-slate-200 pt-3">
-                <ThemePickerStudio
-                  value={theme}
-                  onChange={setTheme}
-                  schoolName={schoolName || schoolIdentity.name}
-                  compact
-                />
-              </div>
-            )}
-          </div>
+          <Fold title="School colours" detail="You can also do this later">
+            <ThemePickerStudio value={theme} onChange={setTheme} schoolName={schoolName || schoolIdentity.name} />
+          </Fold>
 
           <button
             type="submit"
             disabled={busy}
-            className="min-h-[44px] w-full rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-60"
+            className="btn-main w-full"
           >
-            {busy ? 'Creating School...' : 'Create School'}
+            {busy ? 'Setting up...' : 'Continue'}
           </button>
         </form>
 
         <button
           type="button"
           onClick={signOut}
-          className="mt-4 flex min-h-[40px] w-full items-center justify-center gap-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
+          className="btn-plain w-full"
         >
-          <LogOut className="h-3.5 w-3.5" />
-          <span>Sign Out</span>
+          Sign out
         </button>
       </div>
     </div>
@@ -289,6 +266,7 @@ function PendingSchoolOnboarding({ onOpenAdmissions }: { onOpenAdmissions: () =>
 }
 
 function MembershipStatusGate({ membership }: { membership: SchoolMembership }) {
+  useAppSurface();
   const { user, refreshWorkspace, signOut } = useAuth();
   const { notify } = useToast();
   const [checking, setChecking] = useState(false);
@@ -298,19 +276,19 @@ function MembershipStatusGate({ membership }: { membership: SchoolMembership }) 
     membership.role === 'teacher'
       ? 'Teacher'
       : membership.role === 'parent'
-      ? 'Parent / Guardian'
+      ? 'Parent'
       : membership.role.replace('_', ' ');
 
   const handleRecheck = async () => {
     setChecking(true);
     await refreshWorkspace();
     setChecking(false);
-    notify('info', 'Status refreshed', 'We checked the latest approval status.');
+    notify('info', 'Checked', 'The app opens here as soon as the school lets you in.');
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-brand-page px-4 py-10">
-      <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 sm:p-8">
+    <div className="flex min-h-screen items-center justify-center bg-white px-5 py-10">
+      <div className="w-full max-w-md">
         <div
           className={`flex h-12 w-12 items-center justify-center rounded-xl ${
             isPending ? 'bg-amber-50 text-amber-600' : 'bg-red-50 text-red-600'
@@ -319,30 +297,25 @@ function MembershipStatusGate({ membership }: { membership: SchoolMembership }) 
           {isPending ? <Clock className="h-6 w-6" /> : <ShieldAlert className="h-6 w-6" />}
         </div>
 
-        <h1 className="mt-4 text-xl font-bold text-slate-900">
-          {isPending ? 'Awaiting Administrator Approval' : 'School Access Unavailable'}
+        <h1 className="mt-4 text-2xl font-bold tracking-tight">
+          {isPending ? 'Waiting for the school to let you in' : 'You cannot sign in now'}
         </h1>
 
         <p className="mt-2 text-sm leading-relaxed text-slate-600">
           {isPending ? (
             <>
-              Your <span className="font-semibold text-slate-900">{roleTitle}</span> registration for{' '}
-              <span className="font-semibold text-slate-900">{membership.school?.name || 'the school'}</span> has been
-              received. Once the school office approves your account, you will be taken to your{' '}
-              <span className="font-semibold text-slate-900">{roleTitle}</span> portal.
+              {membership.school?.name || 'The school'} has your details. You signed up as a {roleTitle.toLowerCase()}. The app opens
+              as soon as the school office lets you in.
             </>
           ) : (
             <>
-              Your <span className="font-semibold text-slate-900">{roleTitle}</span> membership for{' '}
-              <span className="font-semibold text-slate-900">{membership.school?.name || 'the school'}</span> is
-              currently marked as <span className="font-semibold text-red-700">{membership.status}</span>. Please contact
-              your school administrator for assistance.
+              {membership.school?.name || 'The school'} has turned off your account. Call the school office if this is a mistake.
             </>
           )}
         </p>
 
-        <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
-          Signed in as <span className="font-semibold text-slate-900">{user?.email}</span>
+        <div className="mt-4 text-sm text-slate-600">
+          Signed in as <span className="font-bold text-slate-900 [overflow-wrap:anywhere]">{user?.email}</span>
         </div>
 
         <div className="mt-5 flex flex-col gap-2.5">
@@ -351,19 +324,18 @@ function MembershipStatusGate({ membership }: { membership: SchoolMembership }) 
               type="button"
               onClick={handleRecheck}
               disabled={checking}
-              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+              className="btn-main w-full"
             >
               <RefreshCw className={`h-4 w-4 ${checking ? 'animate-spin' : ''}`} />
-              <span>{checking ? 'Checking Status...' : 'Check Approval Status'}</span>
+              <span>{checking ? 'Checking...' : 'Check again'}</span>
             </button>
           )}
           <button
             type="button"
             onClick={signOut}
-            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            className="btn-plain w-full"
           >
-            <LogOut className="h-4 w-4" />
-            <span>Sign Out</span>
+            Sign out
           </button>
         </div>
       </div>
@@ -372,6 +344,7 @@ function MembershipStatusGate({ membership }: { membership: SchoolMembership }) 
 }
 
 function LoadFailedScreen({ message }: { message: string }) {
+  useAppSurface();
   const { refreshWorkspace, signOut } = useAuth();
   const [busy, setBusy] = useState(false);
 
@@ -382,22 +355,22 @@ function LoadFailedScreen({ message }: { message: string }) {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-brand-page px-4 py-10">
-      <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 text-center sm:p-8">
+    <div className="flex min-h-screen items-center justify-center bg-white px-5 py-10">
+      <div className="w-full max-w-md text-center">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
           <ShieldAlert className="h-6 w-6" />
         </div>
-        <h1 className="mt-4 text-xl font-bold text-slate-900">Unable to load your account</h1>
+        <h1 className="mt-4 text-2xl font-bold tracking-tight">Your account did not load</h1>
         <p className="mt-2 text-sm leading-relaxed text-slate-600">
-          We could not reach the server. Check your internet connection and try again.
+          Check your network and try again.
         </p>
-        <p className="mt-2 break-words text-xs text-slate-400">{message}</p>
+        <p className="mt-2 break-words text-sm text-slate-500">{message}</p>
         <div className="mt-5 flex flex-col gap-2.5">
           <button
             type="button"
             onClick={retry}
             disabled={busy}
-            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+            className="btn-main w-full"
           >
             <RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} />
             <span>{busy ? 'Retrying...' : 'Try again'}</span>
@@ -405,10 +378,9 @@ function LoadFailedScreen({ message }: { message: string }) {
           <button
             type="button"
             onClick={signOut}
-            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            className="btn-plain w-full"
           >
-            <LogOut className="h-4 w-4" />
-            <span>Sign Out</span>
+            Sign out
           </button>
         </div>
       </div>
@@ -417,26 +389,26 @@ function LoadFailedScreen({ message }: { message: string }) {
 }
 
 function OfflineFallbackScreen({ schoolName, onRetry }: { schoolName: string; onRetry?: () => void }) {
+  useAppSurface();
   const handleRetry = () => {
     if (onRetry) onRetry();
     else window.location.reload();
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-brand-page px-4 py-10">
-      <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 text-center sm:p-8">
+    <div className="flex min-h-screen items-center justify-center bg-white px-5 py-10">
+      <div className="w-full max-w-md text-center">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
           <WifiOff className="h-6 w-6" />
         </div>
-        <h1 className="mt-4 text-xl font-bold text-slate-900">You&apos;re offline</h1>
+        <h1 className="mt-4 text-2xl font-bold tracking-tight">You&apos;re offline</h1>
         <p className="mt-2 text-sm leading-relaxed text-slate-600">
-          {schoolName} requires an internet connection to sign in and load live school records. Connect to a network
-          and try again.
+          Turn on your data or Wi-Fi to open {schoolName}.
         </p>
         <button
           type="button"
           onClick={handleRetry}
-          className="mt-5 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
+          className="btn-main w-full"
         >
           <RefreshCw className="h-4 w-4" />
           <span>Try again</span>
@@ -665,11 +637,11 @@ function AppRouter() {
       const host = getCurrentHostname();
       return (
         <SiteNotSetUpScreen
-          title="Set up this school site"
-          message={`No school is linked to "${host || SCHOOL_SLUG || 'this address'}" yet. Start setup to create an isolated school workspace for this link, or sign in with an approved setup email.`}
-          primaryLabel="Start School Setup"
+          title="Set up your school"
+          message={`There is no school at ${host || SCHOOL_SLUG || 'this address'} yet.`}
+          primaryLabel="Start"
           onPrimary={() => openPortal('setup')}
-          secondaryLabel="Sign In to Portal"
+          secondaryLabel="I already have an account"
           onSecondary={() => openPortal('login')}
         />
       );
@@ -726,7 +698,7 @@ function AppRouter() {
   }
 
   return (
-    <Suspense fallback={<LoadingScreen message="Loading portal..." />}>
+    <Suspense fallback={<LoadingScreen message="Loading..." />}>
       {(activeMembership.role === 'super_admin' ||
         activeMembership.role === 'school_admin' ||
         activeMembership.role === 'sub_admin') && <AdminDashboard />}

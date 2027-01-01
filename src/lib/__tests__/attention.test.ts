@@ -24,7 +24,7 @@ describe('buildAttention', () => {
     });
 
     expect(items.map((i) => i.key)).toEqual(['approvals', 'child-links', 'missing-scores', 'results']);
-    expect(items[1].label).toBe('3 child link requests waiting');
+    expect(items[1].label).toBe('3 requests to add a child');
     expect(items[1].tab).toBe('parents');
     expect(items[2].detail).toContain('Mid-Term Test');
     expect(items[2].detail).toContain('14 students');
@@ -47,11 +47,11 @@ describe('buildAttention', () => {
     const single = buildAttention({ ...base, submittedResultClasses: 1 });
     expect(single).toHaveLength(1);
     expect(single[0].key).toBe('submitted-results');
-    expect(single[0].label).toBe('1 class submitted results, ready to publish');
+    expect(single[0].label).toBe('1 class with results ready to publish');
     expect(single[0].tab).toBe('academics');
 
     const plural = buildAttention({ ...base, submittedResultClasses: 3 });
-    expect(plural[0].label).toBe('3 classes submitted results, ready to publish');
+    expect(plural[0].label).toBe('3 classes with results ready to publish');
     expect(plural[0].tab).toBe('academics');
   });
 });
@@ -72,7 +72,7 @@ describe('payment proofs', () => {
       pendingPaymentProofs: 2,
     });
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ key: 'payment-proofs', label: '2 payments to check', tab: 'fees' });
+    expect(items[0]).toMatchObject({ key: 'payment-proofs', label: 'Check 2 payment proofs', tab: 'fees' });
   });
 });
 

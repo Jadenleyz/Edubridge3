@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, X } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { requireSupabase } from '../../lib/supabase';
 import { useToast } from '../ui/Toast';
@@ -20,7 +20,7 @@ function findVisibleTarget(target: string): HTMLElement | null {
   );
 }
 
-/** Finds the step's control. On phones, pages outside the bottom bar are reached through "More". */
+/** Finds the step's control. On phones, pages outside the bottom bar are reached through "Menu". */
 function resolveTarget(target: string): { el: HTMLElement; viaMore: boolean } | null {
   const direct = findVisibleTarget(target);
   if (direct) return { el: direct, viaMore: false };
@@ -247,7 +247,7 @@ export function ProductTour({
     } catch {
       // Without storage the tour simply starts again next time.
     }
-    notify('info', 'Tour saved for later', 'Carry on next time you open the portal, or tap ? at the top.');
+    notify('info', 'Saved for later', 'Tap Help when you want to carry on.');
   }, [allDone, currentStep, notify, pausedKey]);
 
   const declineTour = () => {
@@ -294,20 +294,20 @@ export function ProductTour({
     return (
       <div
         role="status"
-        className="no-print fixed inset-x-3 bottom-[calc(72px+env(safe-area-inset-bottom))] z-40 flex items-center gap-2 rounded-2xl border border-slate-200 bg-white py-2 pl-4 pr-2 shadow-xl sm:left-auto sm:right-6 sm:w-[380px] lg:bottom-6"
+        className="no-print fixed inset-x-3 bottom-[calc(80px+env(safe-area-inset-bottom))] z-40 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-300 bg-white p-4 shadow-xl sm:left-auto sm:right-6 sm:w-[380px] lg:bottom-6"
       >
-        <p className="min-w-0 flex-1 text-sm font-semibold text-slate-900">Finish the quick tour?</p>
+        <p className="w-full font-bold">Shall we finish showing you around?</p>
         <button
           type="button"
           onClick={declineTour}
-          className="min-h-[44px] rounded-lg px-3 text-sm font-semibold text-slate-600 hover:bg-slate-100"
+          className="btn-plain flex-1"
         >
           No thanks
         </button>
         <button
           type="button"
           onClick={() => startTour(resumeOffer)}
-          className="min-h-[44px] rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover"
+          className="btn-main flex-1"
         >
           Continue
         </button>
@@ -411,15 +411,15 @@ export function ProductTour({
           if (dx < -60) goNext();
           else if (dx > 60) goBack();
         }}
-        className="tour-card fixed z-[71] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-5"
+        className="tour-card fixed z-[71] overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl"
       >
         <div key={allDone ? 'done' : currentStep.id} className="tour-step-in">
           {allDone ? (
             <div className="py-1 text-center">
-              <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-600" />
-              <h3 className="mt-2 text-lg font-bold text-slate-900">You are ready to go</h3>
-              <p className="mt-1 text-sm leading-relaxed text-slate-700">
-                Need help? Tap <strong>?</strong> at the top for guides, or to see this tour again.
+              <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-700" />
+              <h3 className="mt-2 text-xl font-bold">You are ready</h3>
+              <p className="mt-1 text-slate-600">
+                If you get stuck, open Help. It has a short guide for each job.
               </p>
               <button
                 type="button"
@@ -427,7 +427,7 @@ export function ProductTour({
                   setOpen(false);
                   onNavigate('overview');
                 }}
-                className="mt-4 min-h-[44px] w-full rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover"
+                className="btn-main mt-4 w-full"
               >
                 Start
               </button>
@@ -436,10 +436,10 @@ export function ProductTour({
             <>
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold text-brand tabular-nums">
+                  <p className="text-sm text-slate-600">
                     {stepIndex + 1} of {activeSteps.length}
                   </p>
-                  <h3 className="mt-0.5 text-lg font-bold text-slate-900">{currentStep.title}</h3>
+                  <h3 className="mt-0.5 text-xl font-bold">{currentStep.title}</h3>
                 </div>
                 <button
                   type="button"
@@ -451,10 +451,10 @@ export function ProductTour({
                 </button>
               </div>
 
-              <p className="mt-1 text-sm leading-relaxed text-slate-700">{currentStep.body}</p>
+              <p className="mt-1 text-slate-700">{currentStep.body}</p>
               {viaMore && targetRect && (
-                <p className="mt-2 text-sm font-semibold text-slate-900">
-                  To find it later, tap More, then {currentStep.pageName}.
+                <p className="mt-2 font-bold">
+                  To find it later, tap Menu, then {currentStep.pageName}.
                 </p>
               )}
 
@@ -462,9 +462,9 @@ export function ProductTour({
                 <button
                   type="button"
                   onClick={pauseTour}
-                  className="-ml-2 min-h-[44px] rounded-lg px-2 text-sm font-medium text-slate-600 hover:bg-slate-100"
+                  className="min-h-[44px] text-sm text-slate-600 underline underline-offset-4"
                 >
-                  Continue later
+                  Later
                 </button>
                 <div className="flex items-center gap-2">
                   {!isFirst && (
@@ -472,7 +472,7 @@ export function ProductTour({
                       type="button"
                       onClick={goBack}
                       aria-label="Back"
-                      className="flex h-11 w-11 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"
+                      className="btn-plain w-12 !p-0"
                     >
                       <ArrowLeft className="h-4 w-4" />
                     </button>
@@ -480,10 +480,9 @@ export function ProductTour({
                   <button
                     type="button"
                     onClick={goNext}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover"
+                    className="btn-main"
                   >
                     <span>{isLast ? 'Finish' : 'Next'}</span>
-                    {!isLast && <ArrowRight className="h-4 w-4" />}
                   </button>
                 </div>
               </div>

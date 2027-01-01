@@ -190,14 +190,14 @@ export function ReportCardModal({
   if (!reportCard) return null;
 
   return (
-    <Modal open={open} onClose={onClose} title="Official Student Report Card" size="xl" printable>
+    <Modal open={open} onClose={onClose} title="Report card" size="xl" printable>
       <div className="no-print mb-4 flex justify-end">
         <button
           type="button"
           onClick={() => window.print()}
-          className="inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          className="btn-plain"
         >
-          <Printer className="h-4 w-4" />
+          <Printer className="h-5 w-5" />
           <span>Print</span>
         </button>
       </div>
@@ -220,7 +220,7 @@ export function BatchReportCardsModal({
   items,
   showRankings = true,
   gradingScale,
-  title = 'Class Report Cards Pack',
+  title = 'Report cards for the class',
 }: {
   open: boolean;
   onClose: () => void;
@@ -235,17 +235,17 @@ export function BatchReportCardsModal({
   return (
     <Modal open={open} onClose={onClose} title={title} size="xl" printable>
       <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-        <p className="text-xs text-slate-600 tabular-nums">
-          {items.length} report card{items.length === 1 ? '' : 's'} formatted one per page for printing or PDF export.
+        <p className="text-sm text-slate-600">
+          {items.length} report card{items.length === 1 ? '' : 's'}, one on each page.
         </p>
         <button
           type="button"
           disabled={items.length === 0}
           onClick={() => window.print()}
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
+          className="btn-main"
         >
-          <Printer className="h-4 w-4" />
-          <span>Print / Save All ({items.length})</span>
+          <Printer className="h-5 w-5" />
+          <span>Print or save all</span>
         </button>
       </div>
 
@@ -322,7 +322,7 @@ export function PaymentReceiptModal({
         phone: payment.student?.guardian_phone,
       });
       if (outcome === 'fallback') {
-        setShareNote('PDF receipt downloaded — attach the downloaded PDF inside WhatsApp.');
+        setShareNote('The receipt is saved on this device. Attach it in WhatsApp.');
       }
     } finally {
       setBusyAction(null);
@@ -330,38 +330,38 @@ export function PaymentReceiptModal({
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Official Fee Payment Receipt" size="md" printable>
+    <Modal open={open} onClose={onClose} title="Receipt" size="md" printable>
       <div className="no-print mb-4 flex flex-wrap items-center justify-end gap-2">
         <button
           type="button"
           disabled={busyAction !== null}
           onClick={handleDownloadPdf}
-          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50 sm:flex-none"
+          className="btn-main w-full sm:w-auto"
         >
-          <Download className="h-4 w-4" />
-          <span>{busyAction === 'pdf' ? 'Building PDF...' : 'Open / Download PDF'}</span>
+          <Download className="h-5 w-5" />
+          <span>{busyAction === 'pdf' ? 'Getting it ready' : 'Download receipt'}</span>
         </button>
         <button
           type="button"
           disabled={busyAction !== null}
           onClick={handleShareWhatsApp}
-          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 sm:flex-none"
+          className="btn-plain flex-1 sm:flex-none"
         >
-          <MessageCircle className="h-4 w-4" />
-          <span>{busyAction === 'whatsapp' ? 'Preparing PDF...' : 'Share on WhatsApp'}</span>
+          <MessageCircle className="h-5 w-5" />
+          <span>{busyAction === 'whatsapp' ? 'Getting it ready' : 'WhatsApp'}</span>
         </button>
         <button
           type="button"
           onClick={() => window.print()}
-          className="inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          className="btn-plain"
         >
-          <Printer className="h-4 w-4" />
+          <Printer className="h-5 w-5" />
           <span>Print</span>
         </button>
       </div>
 
       {shareNote && (
-        <p className="no-print mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+        <p className="no-print mb-3 rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">
           {shareNote}
         </p>
       )}

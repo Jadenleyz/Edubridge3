@@ -1,19 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  ArrowLeft,
-  ArrowRight,
-  Building2,
-  Check,
-  CheckCircle2,
-  Layers,
-  Minus,
-  PlayCircle,
-  Plus,
-  Rocket,
-  Upload,
-  Users,
-  GraduationCap,
-} from 'lucide-react';
+import { GraduationCap, Minus, PlayCircle, Plus, Users } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { applyThemeConfig, persistAndApplyTheme, updateDocumentMeta } from '../../lib/brand';
 import {
@@ -24,7 +10,6 @@ import {
 import {
   ALL_LEVELS,
   LEVEL_LABELS,
-  deriveSchoolMeta,
   getCurrentHostname,
   identityFromSchoolRow,
   isEphemeralHost,
@@ -34,9 +19,15 @@ import {
 } from '../../lib/school';
 import { requireSupabase } from '../../lib/supabase';
 import { accentIdeas, fixContrast, logoColours } from '../../lib/themeTools';
-import { DEFAULT_THEME, normalizeHex, sanitizeThemeConfig } from '../../lib/themes';
+import { DEFAULT_THEME, sanitizeThemeConfig } from '../../lib/themes';
 import type { SchoolThemeConfig } from '../../types/database';
 import { SchoolMark } from '../ui/SchoolMark';
+import { Meter, useAppSurface } from '../layout/Band';
+import { ThemePickerStudio } from '../shared/ThemePickerStudio';
+import { textLink } from '../ui/buttons';
+import { Fold } from '../ui/Fold';
+import { List, ListRow } from '../ui/ListRow';
+import { PickFile } from '../ui/PickFile';
 import { useToast } from '../ui/Toast';
 
 interface WizardDraft {
@@ -54,16 +45,13 @@ interface WizardDraft {
   theme: SchoolThemeConfig;
 }
 
-const STEPS: Array<{ id: 1 | 2 | 3; label: string; minutesLeft: number }> = [
-  { id: 1, label: 'School', minutesLeft: 3 },
-  { id: 2, label: 'Classes', minutesLeft: 2 },
-  { id: 3, label: 'Review & Launch', minutesLeft: 1 },
+const STEPS: Array<{ id: 1 | 2 | 3; label: string }> = [
+  { id: 1, label: 'Your school' },
+  { id: 2, label: 'Classes and term' },
+  { id: 3, label: 'Check and finish' },
 ];
 
 const ARM_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
-
-const inputCls =
-  'mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15';
 
 export function FirstRunSchoolWizard({ onComplete }: { onComplete?: () => void }) {
   const {
@@ -75,6 +63,7 @@ export function FirstRunSchoolWizard({ onComplete }: { onComplete?: () => void }
     refreshBootstrap,
   } = useAuth();
   const { notify } = useToast();
+  useAppSurface();
 
   const storageKey = `edubridge:school-wizard-v2:${activeSchool?.id || 'draft'}`;
 
@@ -172,19 +161,13 @@ export function FirstRunSchoolWizard({ onComplete }: { onComplete?: () => void }
     };
   }, [heroPreviewUrl]);
 
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [draft.step, launchedSchoolName]);
+
   const generatedClasses = useMemo(
     () => buildClassesWithArms(draft.levels, draft.extraArms),
     [draft.levels, draft.extraArms]
-  );
-
-  const previewMeta = useMemo(
-    () =>
-      deriveSchoolMeta({
-        levels: draft.levels,
-        exams: activeSchool?.exam_names ?? 'WAEC and NECO',
-        termCount: activeSchool?.term_count || 3,
-      }),
-    [draft.levels, activeSchool?.exam_names, activeSchool?.term_count]
   );
 
   const currentStepMeta = STEPS.find((s) => s.id === draft.step) || STEPS[0];
@@ -208,9 +191,8 @@ export function FirstRunSchoolWizard({ onComplete }: { onComplete?: () => void }
     });
   };
 
-  const handleLogoUpload = async (file: File | null) => {
+  const handleLogoUpload = async (file: File) => {
     setLogoFile(file);
-    if (!file) return;
     const blobUrl = URL.createObjectURL(file);
     setLogoPreviewUrl(blobUrl);
     setExtractingColors(true);
@@ -228,7 +210,7 @@ export function FirstRunSchoolWizard({ onComplete }: { onComplete?: () => void }
             brand_accent: accent,
           },
         });
-        notify('success', 'Colours matched to your logo', 'You can fine-tune them anytime below.');
+        notify('success', 'The app now uses your logo colours');
       }
     } catch {
       // SVG or unusual image formats fall back cleanly to manual pickers
@@ -243,7 +225,7 @@ export function FirstRunSchoolWizard({ onComplete }: { onComplete?: () => void }
       ? draft.levels.filter((l) => l !== lvl)
       : ALL_LEVELS.filter((l) => draft.levels.includes(l) || l === lvl);
     if (nextLevels.length === 0) {
-      setErrors((prev) => ({ ...prev, levels: 'Keep at least one school section selected.' }));
+      setErrors((prev) => ({ ...prev, levels: 'Choose at least one.' }));
       return;
     }
     patch({ levels: nextLevels });
@@ -252,11 +234,11 @@ export function FirstRunSchoolWizard({ onComplete }: { onComplete?: () => void }
   const validateStep = (step: 1 | 2): boolean => {
     const next: Record<string, string> = {};
     if (step === 1) {
-      if (!draft.name.trim()) next.name = 'Enter your school name to continue.';
+      if (!draft.name.trim()) next.name = 'Type your school name.';
     } else if (step === 2) {
-      if (draft.levels.length === 0) next.levels = 'Select at least one school section.';
+      if (draft.levels.length === 0) next.levels = 'Choose at least one.';
       if (!/^\d{4}\/\d{4}$/.test(draft.sessionName.trim())) {
-        next.sessionName = 'Use the format 2026/2027.';
+        next.sessionName = 'Type it like this: 2026/2027.';
       }
     }
     setErrors(next);
@@ -424,61 +406,13 @@ export function FirstRunSchoolWizard({ onComplete }: { onComplete?: () => void }
       }
 
       setLaunchedSchoolName(cleanName);
-      notify('success', `${cleanName} is live`, 'Choose your next step below.');
+      notify('success', `${cleanName} is ready`);
     } catch (err) {
-      notify('error', 'Could not launch school', err instanceof Error ? err.message : undefined);
+      notify('error', 'Not finished', err instanceof Error ? err.message : undefined);
     } finally {
       setSaving(false);
     }
   };
-
-  const previewWebsite = (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <div className="flex items-center justify-between border-b border-slate-100 bg-white px-4 py-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <SchoolMark name={draft.name || 'Your School'} logoUrl={logoPreviewUrl || null} size="sm" tone="navy" />
-          <span className="truncate font-display text-xs font-bold text-brand">
-            {effectiveShortName || 'Your School'}
-          </span>
-        </div>
-        <span
-          className="shrink-0 rounded px-2 py-1 text-[10px] font-semibold text-white"
-          style={{ backgroundColor: draft.theme.brand_primary }}
-        >
-          Portal Login
-        </span>
-      </div>
-      <div className="p-5 text-white" style={{ backgroundColor: draft.theme.brand_primary }}>
-        <p className="text-[11px] font-medium" style={{ color: draft.theme.brand_accent }}>
-          {previewMeta.educationLabel} · {previewMeta.levelRange}
-        </p>
-        <h3 className="mt-1.5 font-display text-xl font-bold leading-snug">
-          {draft.name.trim() || 'Your School Name'}
-        </h3>
-        <p className="mt-2 text-xs leading-relaxed text-white/85">
-          {activeSchool?.motto || 'Admissions information and a secure portal for parents, teachers, and staff.'}
-        </p>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <span
-            className="rounded-md px-3 py-1.5 text-[11px] font-semibold"
-            style={{ backgroundColor: draft.theme.brand_accent, color: draft.theme.brand_primary }}
-          >
-            Apply for Admission
-          </span>
-        </div>
-      </div>
-      <dl className="grid grid-cols-2 divide-x divide-slate-100 bg-white p-3 text-[11px]">
-        <div className="pr-2">
-          <dt className="text-slate-400">Session</dt>
-          <dd className="font-semibold text-slate-800">{draft.sessionName}</dd>
-        </div>
-        <div className="pl-2">
-          <dt className="text-slate-400">Classes</dt>
-          <dd className="font-semibold text-slate-800 tabular-nums">{generatedClasses.length} classes</dd>
-        </div>
-      </dl>
-    </div>
-  );
 
   const finishLaunchTo = async (destination: 'teachers' | 'students' | 'tour') => {
     try {
@@ -499,624 +433,277 @@ export function FirstRunSchoolWizard({ onComplete }: { onComplete?: () => void }
     }
   };
 
+  const band = (title: string, children?: React.ReactNode) => (
+    <header className="bg-brand px-5 pb-6 pt-[calc(20px+env(safe-area-inset-top))] text-white">
+      <div className="mx-auto max-w-2xl">
+        <div className="flex items-center gap-3">
+          <SchoolMark name={draft.name || 'School'} logoUrl={logoPreviewUrl || null} size="md" />
+          <p className="min-w-0 truncate font-bold">{draft.name.trim() || 'Your school'}</p>
+        </div>
+        <h1 className="mt-5 text-[28px] font-bold leading-tight tracking-tight">{title}</h1>
+        {children}
+      </div>
+    </header>
+  );
+
   if (launchedSchoolName) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-brand-page px-4 py-10">
-        <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xs sm:p-8">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
-            <CheckCircle2 className="h-8 w-8" />
-          </div>
-          <h1 className="mt-4 font-display text-2xl font-bold text-slate-900">
-            Your school is live
-          </h1>
-          <p className="mt-2 text-sm text-slate-600">
-            <span className="font-semibold text-slate-900">{launchedSchoolName}</span> is ready to use.
-            Pick what you&apos;d like to do first.
-          </p>
-
-          <div className="mt-6 grid gap-3 sm:grid-cols-3">
-            <button
-              type="button"
-              onClick={() => void finishLaunchTo('teachers')}
-              className="flex min-h-[108px] flex-col items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white p-4 text-center transition hover:border-brand hover:bg-blue-50/40"
-            >
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-brand">
-                <Users className="h-5 w-5" />
-              </span>
-              <span className="text-sm font-bold text-slate-900">Add teachers</span>
-              <span className="text-[11px] text-slate-500">Up to 20 at once</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void finishLaunchTo('students')}
-              className="flex min-h-[108px] flex-col items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white p-4 text-center transition hover:border-brand hover:bg-blue-50/40"
-            >
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-                <GraduationCap className="h-5 w-5" />
-              </span>
-              <span className="text-sm font-bold text-slate-900">Add students</span>
-              <span className="text-[11px] text-slate-500">One by one or CSV</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void finishLaunchTo('tour')}
-              className="flex min-h-[108px] flex-col items-center justify-center gap-2 rounded-xl border border-brand bg-brand p-4 text-center text-white transition hover:bg-brand-hover"
-            >
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 text-white">
-                <PlayCircle className="h-5 w-5" />
-              </span>
-              <span className="text-sm font-bold">Take a 60-second tour</span>
-              <span className="text-[11px] text-white/80">See where things live</span>
-            </button>
-          </div>
-        </div>
+      <div className="min-h-screen bg-white">
+        {band('Your school is ready')}
+        <main className="mx-auto max-w-2xl px-5 py-6">
+          <h2 className="text-lg font-bold">What would you like to do first?</h2>
+          <List>
+            <ListRow icon={Users} highlight title="Add teachers" detail="Up to 20 at once" onClick={() => void finishLaunchTo('teachers')} />
+            <ListRow icon={GraduationCap} title="Add students" detail="One by one, or from a file" onClick={() => void finishLaunchTo('students')} />
+            <ListRow icon={PlayCircle} title="Show me around" detail="A one-minute tour of the app" onClick={() => void finishLaunchTo('tour')} />
+          </List>
+        </main>
       </div>
     );
   }
 
+  const problem = (text?: string) => text && <p className="mt-1.5 text-sm font-bold text-red-700">{text}</p>;
+  const termName = ['First Term', 'Second Term', 'Third Term'][draft.currentTermOrder - 1];
+  const summary: Array<[string, string, 1 | 2]> = [
+    ['School name', draft.name.trim(), 1],
+    ['Short name', effectiveShortName, 1],
+    ['Phone', draft.phone.trim() || 'Not added', 1],
+    ['Address', draft.address.trim() || 'Not added', 1],
+    ['Classes', `${generatedClasses.length}`, 2],
+    ['School year and term', `${draft.sessionName}, ${termName}`, 2],
+  ];
+
   return (
-    <div className="min-h-screen bg-brand-page px-4 py-6 sm:px-6 sm:py-10">
-      <div className="mx-auto max-w-5xl space-y-5">
-        {/* Compact Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <SchoolMark name={draft.name || 'School'} logoUrl={logoPreviewUrl || null} size="md" />
-            <div className="min-w-0">
-              <h1 className="truncate font-display text-lg font-bold text-slate-900 sm:text-xl">
-                Set up your school
-              </h1>
-              <p className="text-xs font-medium text-slate-600 tabular-nums">
-                Step {draft.step} of 3 · about {currentStepMeta.minutesLeft} min
-              </p>
-            </div>
-          </div>
-          <span className="text-xs text-slate-500">Progress saves automatically</span>
+    <div className="min-h-screen bg-white">
+      {band(
+        currentStepMeta.label,
+        <div className="mt-4">
+          <p className="mb-2 text-sm text-white/80">Step {draft.step} of 3</p>
+          <Meter value={draft.step} max={3} label="Setup steps" onBand />
         </div>
+      )}
 
-        {/* 3-Step Indicator */}
-        <nav aria-label="Setup steps" className="grid grid-cols-3 gap-2">
-          {STEPS.map((s) => {
-            const active = s.id === draft.step;
-            const done = s.id < draft.step;
-            return (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => {
-                  if (s.id > draft.step) {
-                    if (draft.step === 1 && !validateStep(1)) return;
-                    if (s.id === 3 && !validateStep(2)) return;
+      <main className="mx-auto max-w-2xl px-5 pb-32 pt-6 sm:px-0">
+        {draft.step === 1 && (
+          <div className="space-y-7">
+            <div className="grid gap-5 sm:grid-cols-2">
+              <label className="block sm:col-span-2">
+                <span className="label">School name</span>
+                <input type="text" value={draft.name} onChange={(e) => handleNameChange(e.target.value)} className="field mt-1.5" />
+                {problem(errors.name)}
+              </label>
+              <label className="block">
+                <span className="label">Short name</span>
+                <input
+                  type="text"
+                  value={draft.shortName}
+                  onChange={(e) => patch({ shortName: e.target.value, shortNameEdited: true })}
+                  className="field mt-1.5"
+                />
+                <span className="mt-1 block text-sm text-slate-600">Shown on the app icon</span>
+              </label>
+              <label className="block">
+                <span className="label">School phone or WhatsApp</span>
+                <input
+                  type="tel"
+                  value={draft.phone}
+                  onChange={(e) =>
+                    patch({ phone: e.target.value, whatsapp: draft.whatsapp === draft.phone ? e.target.value : draft.whatsapp })
                   }
-                  patch({ step: s.id });
-                }}
-                className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3 text-xs font-semibold transition sm:justify-start ${
-                  active
-                    ? 'border-brand bg-brand text-white'
-                    : done
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                }`}
-              >
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-current/25 text-[11px] tabular-nums">
-                  {done ? <Check className="h-3 w-3" /> : s.id}
-                </span>
-                <span className="truncate">{s.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+                  placeholder="0803 000 0000"
+                  className="field mt-1.5"
+                />
+              </label>
+              <label className="block sm:col-span-2">
+                <span className="label">School address</span>
+                <input type="text" value={draft.address} onChange={(e) => patch({ address: e.target.value })} className="field mt-1.5" />
+              </label>
+            </div>
 
-        <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
-          {/* Main Form Card */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-8 lg:col-span-8">
-            {draft.step === 1 && (
-              <div className="space-y-5">
-                <div>
-                  <div className="flex items-center gap-2 text-brand">
-                    <Building2 className="h-5 w-5" />
-                    <h2 className="text-lg font-bold text-slate-900">Your school</h2>
-                  </div>
-                  <p className="mt-1 text-xs text-slate-600">
-                    Add the basics parents and staff will see. Motto, custom domain, payments, and extra theme options live in Settings after launch.
-                  </p>
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="sm:col-span-2">
-                    <label htmlFor="wizard-school-name" className="block text-xs font-semibold text-slate-700">
-                      School name *
-                    </label>
-                    <input
-                      id="wizard-school-name"
-                      type="text"
-                      value={draft.name}
-                      onChange={(e) => handleNameChange(e.target.value)}
-                      placeholder="e.g. Crescent Heights Academy"
-                      className={inputCls}
-                    />
-                    {errors.name && <p className="mt-1 text-xs font-medium text-red-600">{errors.name}</p>}
-                  </div>
-
-                  <div>
-                    <label htmlFor="wizard-short-name" className="block text-xs font-semibold text-slate-700">
-                      Short name (auto-filled)
-                    </label>
-                    <input
-                      id="wizard-short-name"
-                      type="text"
-                      value={draft.shortName}
-                      onChange={(e) => patch({ shortName: e.target.value, shortNameEdited: true })}
-                      placeholder="e.g. Crescent"
-                      className={inputCls}
-                    />
-                  </div>
-
-                  <div>
-                    <label htmlFor="wizard-phone" className="block text-xs font-semibold text-slate-700">
-                      Phone / WhatsApp
-                    </label>
-                    <input
-                      id="wizard-phone"
-                      type="tel"
-                      value={draft.phone}
-                      onChange={(e) =>
-                        patch({ phone: e.target.value, whatsapp: draft.whatsapp === draft.phone ? e.target.value : draft.whatsapp })
-                      }
-                      placeholder="+234 803 000 0000"
-                      className={inputCls}
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label htmlFor="wizard-address" className="block text-xs font-semibold text-slate-700">
-                      School address
-                    </label>
-                    <input
-                      id="wizard-address"
-                      type="text"
-                      value={draft.address}
-                      onChange={(e) => patch({ address: e.target.value })}
-                      placeholder="e.g. 14 Admiralty Way, Lekki Phase 1, Lagos"
-                      className={inputCls}
-                    />
-                  </div>
-                </div>
-
-                {/* Logo upload + automatic colour extraction */}
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                  <div className="flex flex-wrap items-center gap-4">
-                    <SchoolMark name={draft.name || 'School'} logoUrl={logoPreviewUrl || null} size="lg" />
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <div>
-                        <p className="text-xs font-semibold text-slate-900">School logo &amp; colours</p>
-                        <p className="text-xs text-slate-500">
-                          Upload your crest and we&apos;ll automatically pick matching school colours.
-                        </p>
-                      </div>
-                      <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50">
-                        <Upload className="h-3.5 w-3.5" />
-                        <span>{extractingColors ? 'Reading colours...' : logoPreviewUrl ? 'Change logo' : 'Upload logo'}</span>
-                        <input
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                          className="sr-only"
-                          onChange={(e) => void handleLogoUpload(e.target.files?.[0] || null)}
-                        />
-                      </label>
-                    </div>
-                  </div>
-
-                  {logoPalette.length > 0 && (
-                    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200/80 pt-3">
-                      <span className="text-[11px] font-medium text-slate-500">From logo:</span>
-                      {logoPalette.map((hex) => (
-                        <button
-                          key={hex}
-                          type="button"
-                          onClick={() =>
-                            patch({
-                              theme: {
-                                ...draft.theme,
-                                theme_preset: 'custom',
-                                brand_primary: fixContrast(hex),
-                              },
-                            })
-                          }
-                          title={`Use ${hex} as primary colour`}
-                          className="h-7 w-7 rounded-lg border border-black/10 shadow-xs"
-                          style={{ backgroundColor: hex }}
-                        />
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="mt-4 border-t border-slate-200/80 pt-3">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                      {heroPreviewUrl ? (
-                        <img
-                          src={heroPreviewUrl}
-                          alt="School front view preview"
-                          className="h-16 w-28 shrink-0 rounded-lg border border-slate-200 object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-16 w-28 shrink-0 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white px-2 text-center text-[10px] font-medium text-slate-400">
-                          No photo yet
-                        </div>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs font-semibold text-slate-800">
-                          School front view photo <span className="font-normal text-slate-500">(optional)</span>
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          Shown as the main banner photo on your public school website. JPG, PNG or WEBP, max 5 MB.
-                        </p>
-                        <div className="mt-2 flex flex-wrap items-center gap-2">
-                          <label className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                            <span>{heroPreviewUrl ? 'Change photo' : 'Upload photo'}</span>
-                            <input
-                              type="file"
-                              accept="image/jpeg,image/png,image/webp"
-                              className="sr-only"
-                              onChange={(e) => {
-                                const file = e.target.files?.[0];
-                                e.target.value = '';
-                                if (!file) return;
-                                if (file.size > 5 * 1024 * 1024) {
-                                  notify('error', 'Photo too large', 'Please choose an image smaller than 5 MB.');
-                                  return;
-                                }
-                                setHeroFile(file);
-                                setHeroRemoved(false);
-                                setHeroPreviewUrl(URL.createObjectURL(file));
-                              }}
-                            />
-                          </label>
-                          {heroPreviewUrl && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setHeroFile(null);
-                                setHeroRemoved(true);
-                                setHeroPreviewUrl('');
-                              }}
-                              className="inline-flex min-h-[34px] items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-                            >
-                              Remove
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-200/80 pt-3">
-                    <label className="block">
-                      <span className="text-[11px] font-semibold text-slate-600">Primary colour</span>
-                      <div className="mt-1 flex items-center gap-2">
-                        <input
-                          type="color"
-                          value={draft.theme.brand_primary}
-                          onChange={(e) =>
-                            patch({
-                              theme: { ...draft.theme, theme_preset: 'custom', brand_primary: e.target.value },
-                            })
-                          }
-                          className="h-10 w-11 cursor-pointer rounded-lg border border-slate-200 bg-white p-0.5"
-                        />
-                        <input
-                          type="text"
-                          value={draft.theme.brand_primary}
-                          onChange={(e) => {
-                            const hex = normalizeHex(e.target.value);
-                            patch({
-                              theme: {
-                                ...draft.theme,
-                                theme_preset: 'custom',
-                                brand_primary: hex || e.target.value,
-                              },
-                            });
-                          }}
-                          className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs text-slate-800"
-                        />
-                      </div>
-                    </label>
-
-                    <label className="block">
-                      <span className="text-[11px] font-semibold text-slate-600">Accent colour</span>
-                      <div className="mt-1 flex items-center gap-2">
-                        <input
-                          type="color"
-                          value={draft.theme.brand_accent}
-                          onChange={(e) =>
-                            patch({
-                              theme: { ...draft.theme, theme_preset: 'custom', brand_accent: e.target.value },
-                            })
-                          }
-                          className="h-10 w-11 cursor-pointer rounded-lg border border-slate-200 bg-white p-0.5"
-                        />
-                        <input
-                          type="text"
-                          value={draft.theme.brand_accent}
-                          onChange={(e) => {
-                            const hex = normalizeHex(e.target.value);
-                            patch({
-                              theme: {
-                                ...draft.theme,
-                                theme_preset: 'custom',
-                                brand_accent: hex || e.target.value,
-                              },
-                            });
-                          }}
-                          className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs text-slate-800"
-                        />
-                      </div>
-                    </label>
-                  </div>
-                </div>
+            <section className="border-t border-slate-200 pt-5">
+              <h2 className="text-lg font-bold">Logo and colours</h2>
+              <p className="text-sm text-slate-600">Add your logo and we match the app to its colours. You can change them later in Settings.</p>
+              <div className="mt-4 flex flex-wrap items-center gap-4">
+                <SchoolMark name={draft.name || 'School'} logoUrl={logoPreviewUrl || null} size="lg" />
+                <PickFile
+                  label={extractingColors ? 'Reading colours...' : logoPreviewUrl ? 'Change logo' : 'Add logo'}
+                  accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                  disabled={extractingColors}
+                  onPick={(file) => void handleLogoUpload(file)}
+                />
               </div>
-            )}
-
-            {draft.step === 2 && (
-              <div className="space-y-5">
-                <div>
-                  <div className="flex items-center gap-2 text-brand">
-                    <Layers className="h-5 w-5" />
-                    <h2 className="text-lg font-bold text-slate-900">Classes &amp; term</h2>
-                  </div>
-                  <p className="mt-1 text-xs text-slate-600">
-                    Pick the sections you run and we&apos;ll create every class automatically. You can rename or add classes anytime later.
-                  </p>
-                </div>
-
-                <div>
-                  <p className="text-xs font-semibold text-slate-700">School sections</p>
-                  <div className="mt-2 grid gap-2.5 sm:grid-cols-2">
-                    {ALL_LEVELS.map((lvl) => {
-                      const active = draft.levels.includes(lvl);
-                      return (
-                        <button
-                          key={lvl}
-                          type="button"
-                          onClick={() => toggleLevel(lvl)}
-                          className={`flex min-h-[48px] items-center justify-between rounded-xl border px-4 text-left text-sm font-semibold transition ${
-                            active
-                              ? 'border-brand bg-brand/5 text-brand'
-                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                          }`}
-                        >
-                          <span>{LEVEL_LABELS[lvl]}</span>
-                          <span
-                            className={`flex h-5 w-5 items-center justify-center rounded-full border ${
-                              active ? 'border-brand bg-brand text-white' : 'border-slate-300'
-                            }`}
-                          >
-                            {active && <Check className="h-3 w-3" />}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {errors.levels && <p className="mt-1.5 text-xs font-medium text-red-600">{errors.levels}</p>}
-                </div>
-
-                {/* Extra streams stepper */}
-                <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div>
-                      <p className="text-sm font-semibold text-slate-900">Streams per class</p>
-                      <p className="mt-0.5 text-xs text-slate-600">
-                        Arms are streams of the same class, like JSS 1 A and JSS 1 B.
-                      </p>
-                      <p className="mt-1 text-xs text-slate-600">
-                        Groups: <span className="font-semibold text-slate-900">{armLabel}</span> ·{' '}
-                        <span className="tabular-nums font-semibold text-slate-900">{generatedClasses.length}</span> classes total
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        aria-label="Remove stream"
-                        disabled={draft.extraArms <= 0}
-                        onClick={() => patch({ extraArms: Math.max(0, draft.extraArms - 1) })}
-                        className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                      >
-                        <Minus className="h-4 w-4" />
-                      </button>
-                      <span className="min-w-[2.5rem] text-center text-sm font-bold text-slate-900 tabular-nums">
-                        {draft.extraArms + 1}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label="Add extra stream"
-                        disabled={draft.extraArms >= 5}
-                        onClick={() => patch({ extraArms: Math.min(5, draft.extraArms + 1) })}
-                        className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                      >
-                        <Plus className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Live preview of class names */}
-                  <div className="border-t border-slate-200/80 pt-3">
-                    <p className="mb-1.5 text-[11px] font-semibold text-slate-500">
-                      Preview of classes that will be created
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {generatedClasses.slice(0, 18).map((c) => (
-                        <span
-                          key={`${c.name}-${c.arm}`}
-                          className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700"
-                        >
-                          {c.name} {c.arm}
-                        </span>
-                      ))}
-                      {generatedClasses.length > 18 && (
-                        <span className="rounded-md bg-slate-200/70 px-2 py-1 text-[11px] font-semibold text-slate-600">
-                          +{generatedClasses.length - 18} more
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Session, Term, Default Scoring */}
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <label htmlFor="wizard-session" className="block text-xs font-semibold text-slate-700">
-                      Academic session
-                    </label>
-                    <input
-                      id="wizard-session"
-                      type="text"
-                      value={draft.sessionName}
-                      onChange={(e) => patch({ sessionName: e.target.value })}
-                      placeholder="2026/2027"
-                      className={inputCls}
+              {logoPalette.length > 0 && (
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <span className="text-sm text-slate-600">Main colour</span>
+                  {logoPalette.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      aria-label={`Use ${hex}`}
+                      onClick={() => patch({ theme: { ...draft.theme, theme_preset: 'custom', brand_primary: fixContrast(hex) } })}
+                      className="h-11 w-11 rounded-xl border border-black/15"
+                      style={{ backgroundColor: hex }}
                     />
-                    {errors.sessionName && <p className="mt-1 text-xs font-medium text-red-600">{errors.sessionName}</p>}
-                  </div>
-
-                  <div>
-                    <label htmlFor="wizard-term" className="block text-xs font-semibold text-slate-700">
-                      Current term
-                    </label>
-                    <select
-                      id="wizard-term"
-                      value={draft.currentTermOrder}
-                      onChange={(e) => patch({ currentTermOrder: Number(e.target.value) as 1 | 2 | 3 })}
-                      className={inputCls}
-                    >
-                      <option value={1}>First Term</option>
-                      <option value={2}>Second Term</option>
-                      <option value={3}>Third Term</option>
-                    </select>
-                  </div>
+                  ))}
                 </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs">
-                  <span className="font-semibold text-slate-700">Default report card scoring</span>
-                  <span className="font-semibold text-slate-900 tabular-nums">CA1 20 · CA2 20 · Exam 60</span>
-                </div>
-              </div>
-            )}
-
-            {draft.step === 3 && (
-              <div className="space-y-5">
-                <div>
-                  <div className="flex items-center gap-2 text-emerald-700">
-                    <CheckCircle2 className="h-5 w-5" />
-                    <h2 className="text-lg font-bold text-slate-900">Review &amp; launch</h2>
-                  </div>
-                  <p className="mt-1 text-xs text-slate-600">
-                    Check the summary below and tap <strong>Launch School</strong>. Your website and portal go live right away.
-                  </p>
-                </div>
-
-                <dl className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs sm:grid-cols-2">
-                  <div>
-                    <dt className="text-slate-500">School name</dt>
-                    <dd className="mt-0.5 font-semibold text-slate-900">{draft.name || '—'}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">Short name</dt>
-                    <dd className="mt-0.5 font-semibold text-slate-900">{effectiveShortName || '—'}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">Phone / WhatsApp</dt>
-                    <dd className="mt-0.5 font-semibold text-slate-900">{draft.phone || 'Add in checklist'}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">Address</dt>
-                    <dd className="mt-0.5 text-slate-800">{draft.address || 'Add in checklist'}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">Session &amp; term</dt>
-                    <dd className="mt-0.5 font-semibold text-slate-900">
-                      {draft.sessionName} · Term {draft.currentTermOrder}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">Classes &amp; streams</dt>
-                    <dd className="mt-0.5 font-semibold text-slate-900 tabular-nums">
-                      {generatedClasses.length} classes ({armLabel})
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">Default scoring</dt>
-                    <dd className="mt-0.5 font-semibold text-slate-900 tabular-nums">CA1 20 · CA2 20 · Exam 60</dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">Next after launch</dt>
-                    <dd className="mt-0.5 text-slate-800">Setup guide (teachers, students, fees, WhatsApp invites)</dd>
-                  </div>
-                </dl>
-
-                <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-4 text-xs text-slate-700">
-                  <p className="font-bold text-slate-900">What happens next</p>
-                  <ol className="mt-2 space-y-1.5 list-decimal pl-4">
-                    <li>Your school website and portal go live right away with your colours and classes.</li>
-                    <li>Add your teachers and students (we let you paste up to 20 teachers or upload a student CSV).</li>
-                    <li>Invite parents on WhatsApp once fees and class teachers are set.</li>
-                  </ol>
-                </div>
-
-                <div className="lg:hidden">
-                  <p className="mb-2 text-xs font-semibold text-slate-500">Live public website preview</p>
-                  {previewWebsite}
-                </div>
-              </div>
-            )}
-
-            {/* Wizard Footer Navigation — one primary action per step */}
-            <div className="mt-8 flex items-center justify-between gap-3 border-t border-slate-100 pt-5">
-              {draft.step > 1 ? (
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => patch({ step: (draft.step - 1) as 1 | 2 | 3 })}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                  <span>Back</span>
-                </button>
-              ) : (
-                <span />
               )}
+              <div className="mt-5">
+                <Fold title="Choose the colours yourself">
+                  <ThemePickerStudio value={draft.theme} onChange={(theme) => patch({ theme })} schoolName={draft.name.trim() || undefined} />
+                </Fold>
+              </div>
+            </section>
 
-              {draft.step < 3 ? (
-                <button
-                  type="button"
-                  onClick={goNext}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-brand px-5 text-sm font-semibold text-white hover:bg-brand-hover"
+            <section>
+              <h2 className="text-lg font-bold">Photo of the school</h2>
+              <p className="text-sm text-slate-600">Shown at the top of your website. You can add it later.</p>
+              {heroPreviewUrl && <img src={heroPreviewUrl} alt="Front of the school" className="mt-3 aspect-[16/9] w-full max-w-md rounded-xl object-cover" />}
+              <div className="mt-3 flex flex-wrap gap-3">
+                <PickFile
+                  label={heroPreviewUrl ? 'Change photo' : 'Add photo'}
+                  accept="image/jpeg,image/png,image/webp"
+                  onPick={(file) => {
+                    if (file.size > 5 * 1024 * 1024) {
+                      notify('error', 'That photo is too big', 'Choose one smaller than 5 MB.');
+                      return;
+                    }
+                    setHeroFile(file);
+                    setHeroRemoved(false);
+                    setHeroPreviewUrl(URL.createObjectURL(file));
+                  }}
+                />
+                {heroPreviewUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHeroFile(null);
+                      setHeroRemoved(true);
+                      setHeroPreviewUrl('');
+                    }}
+                    className="btn-plain btn-red"
+                  >
+                    Remove photo
+                  </button>
+                )}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {draft.step === 2 && (
+          <div className="space-y-7">
+            <fieldset>
+              <legend className="text-lg font-bold">Which classes does your school have?</legend>
+              <div className="mt-2 divide-y divide-slate-200 border-y border-slate-200">
+                {ALL_LEVELS.map((lvl) => (
+                  <label key={lvl} className="flex min-h-[56px] cursor-pointer items-center gap-3.5 font-bold">
+                    <input
+                      type="checkbox"
+                      checked={draft.levels.includes(lvl)}
+                      onChange={() => toggleLevel(lvl)}
+                      className="h-6 w-6 shrink-0 accent-[var(--brand)]"
+                    />
+                    {LEVEL_LABELS[lvl]}
+                  </label>
+                ))}
+              </div>
+              {problem(errors.levels)}
+            </fieldset>
+
+            <section>
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-bold">Arms in each class</h2>
+                  <p className="text-sm text-slate-600">{draft.extraArms === 0 ? 'One arm, such as JSS 1 A' : `Arms ${armLabel}, such as JSS 1 A and JSS 1 B`}</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label="One arm fewer"
+                    disabled={draft.extraArms <= 0}
+                    onClick={() => patch({ extraArms: Math.max(0, draft.extraArms - 1) })}
+                    className="btn-plain h-12 w-12 !p-0"
+                  >
+                    <Minus className="h-5 w-5" />
+                  </button>
+                  <span className="w-10 text-center text-xl font-bold" aria-live="polite">
+                    {draft.extraArms + 1}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="One more arm"
+                    disabled={draft.extraArms >= 5}
+                    onClick={() => patch({ extraArms: Math.min(5, draft.extraArms + 1) })}
+                    className="btn-plain h-12 w-12 !p-0"
+                  >
+                    <Plus className="h-5 w-5" />
+                  </button>
+                </div>
+              </div>
+              <div className="mt-3 rounded-xl bg-slate-100 p-4">
+                <p className="font-bold">We will make {generatedClasses.length} classes</p>
+                <p className="mt-0.5 text-sm text-slate-600">
+                  {generatedClasses
+                    .slice(0, 12)
+                    .map((c) => `${c.name} ${c.arm}`)
+                    .join(', ')}
+                  {generatedClasses.length > 12 && ` and ${generatedClasses.length - 12} more`}. You can change them later.
+                </p>
+              </div>
+            </section>
+
+            <div className="grid gap-5 sm:grid-cols-2">
+              <label className="block">
+                <span className="label">School year</span>
+                <input type="text" value={draft.sessionName} onChange={(e) => patch({ sessionName: e.target.value })} placeholder="2026/2027" className="field mt-1.5" />
+                {problem(errors.sessionName)}
+              </label>
+              <label className="block">
+                <span className="label">Term you are in now</span>
+                <select
+                  value={draft.currentTermOrder}
+                  onChange={(e) => patch({ currentTermOrder: Number(e.target.value) as 1 | 2 | 3 })}
+                  className="field mt-1.5"
                 >
-                  <span>{draft.step === 1 ? 'Continue to Classes' : 'Review & Launch'}</span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleLaunch()}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-emerald-600 px-6 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
-                >
-                  <Rocket className="h-4 w-4" />
-                  <span>{saving ? 'Launching...' : 'Launch School'}</span>
-                </button>
-              )}
+                  <option value={1}>First Term</option>
+                  <option value={2}>Second Term</option>
+                  <option value={3}>Third Term</option>
+                </select>
+              </label>
             </div>
           </div>
+        )}
 
-          {/* Live Public Website Preview (desktop side column) */}
-          <aside className="hidden rounded-2xl border border-slate-200 bg-white p-5 lg:col-span-4 lg:block">
-            <p className="mb-3 text-xs font-semibold text-slate-500">Live public website preview</p>
-            {previewWebsite}
-            <p className="mt-3 text-[11px] leading-relaxed text-slate-500">
-              After launching, add your motto, custom domain, online payment keys, timetable, and extra theme controls from the Go-Live Checklist.
-            </p>
-          </aside>
+        {draft.step === 3 && (
+          <div>
+            <dl className="divide-y divide-slate-200 border-y border-slate-200">
+              {summary.map(([label, value, step]) => (
+                <div key={label} className="flex min-h-[64px] items-center justify-between gap-4 py-2">
+                  <div className="min-w-0">
+                    <dt className="text-sm text-slate-600">{label}</dt>
+                    <dd className="font-bold [overflow-wrap:anywhere]">{value}</dd>
+                  </div>
+                  <button type="button" onClick={() => patch({ step })} className={textLink} aria-label={`Change ${label.toLowerCase()}`}>
+                    Change
+                  </button>
+                </div>
+              ))}
+            </dl>
+            <p className="mt-5 text-slate-600">Your app and website open as soon as you finish. Next you add teachers and students.</p>
+          </div>
+        )}
+      </main>
+
+      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white px-5 pb-[calc(12px+env(safe-area-inset-bottom))] pt-3">
+        <div className="mx-auto flex max-w-2xl gap-3">
+          {draft.step > 1 && (
+            <button type="button" disabled={saving} onClick={() => patch({ step: (draft.step - 1) as 1 | 2 | 3 })} className="btn-plain">
+              Back
+            </button>
+          )}
+          <button type="button" disabled={saving} onClick={() => (draft.step < 3 ? goNext() : void handleLaunch())} className="btn-main flex-1">
+            {draft.step < 3 ? 'Continue' : saving ? 'Setting up...' : 'Finish and open my school'}
+          </button>
         </div>
       </div>
     </div>

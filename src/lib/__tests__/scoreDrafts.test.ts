@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  cellFromSaved,
   cellTotal,
   computeMissingScoresForExam,
   formatScoreInput,
   hasAnyScore,
+  isScoreComplete,
+  isTooHigh,
   parseScoreInput,
   summarizeScores,
   type ScoreDraftCell,
@@ -72,5 +75,20 @@ describe('computeMissingScoresForExam', () => {
         sampleStudents: ['Bola Ade'],
       },
     ]);
+  });
+});
+
+describe('cellFromSaved', () => {
+  it('shows a box that was left empty as empty again until the scores are handed in', () => {
+    const half = cellFromSaved({ ca1_score: 12, ca2_score: 9, exam_score: 0, is_submitted: false });
+    expect(half).toEqual({ ca1: 12, ca2: 9, exam: null, locked: false });
+    expect(isScoreComplete(half)).toBe(false);
+    expect(cellFromSaved({ ca1_score: 12, ca2_score: 9, exam_score: 0, is_submitted: true }).exam).toBe(0);
+  });
+  it('keeps a student whose scores are all zero', () => {
+    expect(hasAnyScore(cellFromSaved({ ca1_score: 0, ca2_score: 0, exam_score: 0, is_submitted: false }))).toBe(true);
+  });
+  it('spots a score over the limit', () => {
+    expect([isTooHigh('20', 20), isTooHigh('20.5', 20), isTooHigh('', 20)]).toEqual([false, true, false]);
   });
 });

@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { ArrowLeft, Building2, Check, ChevronRight, Info, MessageSquare, Plus, Search, Send, X } from 'lucide-react';
+import { Building2, Check, ChevronRight, Megaphone, MessageSquare, PenLine, Search, Send } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { formatDateTime } from '../../lib/formatters';
 import { requireSupabase, supabase } from '../../lib/supabase';
-import type { MessageRecord, Profile, SchoolClass } from '../../types/database';
+import type { Announcement, MessageRecord, Profile, SchoolClass } from '../../types/database';
+import { PageBand, StickyAction, SubPage, useIsDesktop } from '../layout/Band';
+import { Chips } from '../ui/Chips';
 import { Avatar, EmptyState, Modal, PageHeader, SkeletonRows } from '../ui/Primitives';
 import { useToast } from '../ui/Toast';
 import { WELCOME_ANNOUNCEMENT_KEY } from '../admin/SetupChecklist';
@@ -48,7 +49,7 @@ function isAdminRole(role: string) {
 }
 
 function formatRoleLabel(role: string) {
-  if (isAdminRole(role)) return 'School Office';
+  if (isAdminRole(role)) return 'School office';
   if (role === 'teacher') return 'Teacher';
   if (role === 'parent') return 'Parent';
   return role.replace(/_/g, ' ');
@@ -66,7 +67,35 @@ function sortContactsAZ(list: ContactItem[]) {
   });
 }
 
-export function CommunicationModule({ allowAnnouncements = true }: { allowAnnouncements?: boolean }) {
+type Group = 'all' | 'teachers' | 'parents' | 'office';
+
+function groupOf(role: string): Group | null {
+  if (isAdminRole(role)) return 'office';
+  if (role === 'teacher') return 'teachers';
+  if (role === 'parent') return 'parents';
+  return null;
+}
+
+/** The time for today, the day for anything older. */
+function shortWhen(value: string) {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toDateString() === new Date().toDateString()
+    ? d.toLocaleTimeString('en-NG', { hour: 'numeric', minute: '2-digit' })
+    : d.toLocaleDateString('en-NG', { day: 'numeric', month: 'short' });
+}
+
+const NO_NOTICES: Announcement[] = [];
+
+/** `notices` are the school notices this person may see. Admins see every recent one. */
+export function CommunicationModule({
+  allowAnnouncements = true,
+  notices = NO_NOTICES,
+}: {
+  allowAnnouncements?: boolean;
+  notices?: Announcement[];
+}) {
+  const isDesktop = useIsDesktop();
   const { activeSchool, user, activeMembership } = useAuth();
   const { notify } = useToast();
 
@@ -77,6 +106,10 @@ export function CommunicationModule({ allowAnnouncements = true }: { allowAnnoun
 
   const [selectedPeerId, setSelectedPeerId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [group, setGroup] = useState<Group>('all');
+  const [noticeId, setNoticeId] = useState<string | null>(null);
+  const [allNotices, setAllNotices] = useState<Announcement[]>([]);
+  const shownNotices = allowAnnouncements ? allNotices : notices;
   const [replyText, setReplyText] = useState('');
   const [sendingReply, setSendingReply] = useState(false);
 
@@ -126,7 +159,7 @@ export function CommunicationModule({ allowAnnouncements = true }: { allowAnnoun
     if (!activeSchool || !user) return;
     try {
       const sb = requireSupabase();
-      const [msgRes, memRes, ctxRes, clsRes] = await Promise.all([
+      const [msgRes, memRes, ctxRes, clsRes, annRes] = await Promise.all([
         sb
           .from('messages')
           .select(
@@ -138,6 +171,14 @@ export function CommunicationModule({ allowAnnouncements = true }: { allowAnnoun
         sb.rpc('message_contacts', { p_school_id: activeSchool.id }),
         sb.rpc('message_contact_context', { p_school_id: activeSchool.id }),
         sb.from('classes').select('*').eq('school_id', activeSchool.id).order('level_order'),
+        allowAnnouncements
+          ? sb
+              .from('announcements')
+              .select('*')
+              .eq('school_id', activeSchool.id)
+              .order('published_at', { ascending: false })
+              .limit(30)
+          : null,
       ]);
 
       if (msgRes.error) throw msgRes.error;
@@ -150,6 +191,7 @@ export function CommunicationModule({ allowAnnouncements = true }: { allowAnnoun
         });
       }
 
+      if (annRes && !annRes.error) setAllNotices((annRes.data as Announcement[]) || []);
       setMessages((msgRes.data as MessageRecord[]) || []);
       const contactList = sortContactsAZ(
         (
@@ -267,11 +309,11 @@ export function CommunicationModule({ allowAnnouncements = true }: { allowAnnoun
         setTeacherParentLinks([]);
       }
     } catch (err) {
-      notify('error', 'Failed to load messages', err instanceof Error ? err.message : undefined);
+      notify('error', 'Messages did not load', err instanceof Error ? err.message : undefined);
     } finally {
       setLoading(false);
     }
-  }, [activeMembership?.role, activeSchool, notify, user]);
+  }, [activeMembership?.role, activeSchool, allowAnnouncements, notify, user]);
 
   useEffect(() => {
     setLoading(true);
@@ -340,18 +382,6 @@ export function CommunicationModule({ allowAnnouncements = true }: { allowAnnoun
     );
   }, [contactById, messages, user]);
 
-  const filteredThreads = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return threads;
-    return threads.filter(
-      (t) =>
-        t.peerName.toLowerCase().includes(q) ||
-        t.peerRole.toLowerCase().includes(q) ||
-        t.lastMessage.body.toLowerCase().includes(q) ||
-        t.lastMessage.subject.toLowerCase().includes(q)
-    );
-  }, [searchQuery, threads]);
-
   const activeThread = useMemo(
     () => (selectedPeerId ? threads.find((t) => t.peerId === selectedPeerId) || null : null),
     [selectedPeerId, threads]
@@ -359,10 +389,8 @@ export function CommunicationModule({ allowAnnouncements = true }: { allowAnnoun
 
   // Auto-select first thread on desktop when none is selected
   useEffect(() => {
-    if (!selectedPeerId && threads.length > 0 && typeof window !== 'undefined' && window.innerWidth >= 768) {
-      setSelectedPeerId(threads[0].peerId);
-    }
-  }, [selectedPeerId, threads]);
+    if (isDesktop && !selectedPeerId && threads.length > 0) setSelectedPeerId(threads[0].peerId);
+  }, [isDesktop, selectedPeerId, threads]);
 
   // Mark incoming messages in the active conversation as read
   useEffect(() => {
@@ -432,12 +460,13 @@ export function CommunicationModule({ allowAnnouncements = true }: { allowAnnoun
         );
       }
 
-      notify('success', 'Announcement published', 'Visible on Overview and sent to notifications.');
+      notify('success', 'Notice sent', 'It is on their home page and in their notifications.');
       setAnnModal(false);
       setAnnTitle('');
       setAnnBody('');
+      await loadData();
     } catch (err) {
-      notify('error', 'Failed to publish announcement', err instanceof Error ? err.message : undefined);
+      notify('error', 'The notice was not sent', err instanceof Error ? err.message : undefined);
     } finally {
       setSaving(false);
     }
@@ -460,12 +489,13 @@ export function CommunicationModule({ allowAnnouncements = true }: { allowAnnoun
 
       notify('success', 'Message sent');
       setMsgModal(false);
+      setNoticeId(null);
       setSelectedPeerId(recipientId);
       setMsgSubject('');
       setMsgBody('');
       await loadData();
     } catch (err) {
-      notify('error', 'Could not send message', err instanceof Error ? err.message : undefined);
+      notify('error', 'The message was not sent', err instanceof Error ? err.message : undefined);
     } finally {
       setSaving(false);
     }
@@ -491,7 +521,7 @@ export function CommunicationModule({ allowAnnouncements = true }: { allowAnnoun
       setReplyText('');
       await loadData();
     } catch (err) {
-      notify('error', 'Could not send reply', err instanceof Error ? err.message : undefined);
+      notify('error', 'The reply was not sent', err instanceof Error ? err.message : undefined);
     } finally {
       setSendingReply(false);
     }
@@ -592,7 +622,7 @@ export function CommunicationModule({ allowAnnouncements = true }: { allowAnnoun
     const sections: Array<{ key: string; title: string; items: ContactItem[] }> = [];
     if (adminSegment === 'all' || adminSegment === 'office') {
       const items = sortContactsAZ(officeContacts.filter(match));
-      if (items.length > 0) sections.push({ key: 'office', title: 'School Office', items });
+      if (items.length > 0) sections.push({ key: 'office', title: 'School office', items });
     }
     if (adminSegment === 'all' || adminSegment === 'teachers') {
       const items = sortContactsAZ(teacherContacts.filter(match));
@@ -616,309 +646,393 @@ export function CommunicationModule({ allowAnnouncements = true }: { allowAnnoun
     );
   }, [officeContacts, pickerSearch]);
 
-  useEffect(() => {
-    if (!pickerOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setPickerOpen(false);
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [pickerOpen]);
+  const choose = (id: string) => {
+    setRecipientId(id);
+    setPickerOpen(false);
+  };
+  /** Adds the email when two people have the same name. */
+  const describe = (c: ContactItem, text: string) =>
+    duplicateNames.has(getContactDisplayName(c).toLowerCase()) && c.profile.email ? `${text}, ${c.profile.email}` : text;
+
+  const openNew = (to = '') => {
+    setMsgSubject('');
+    setMsgBody('');
+    if (to) setRecipientId(to);
+    setMsgModal(true);
+  };
+  const closeConversation = useCallback(() => {
+    setSelectedPeerId(null);
+    setReplyText('');
+  }, []);
+  const closeNotice = useCallback(() => setNoticeId(null), []);
+
+  const chipOptions: Array<{ id: Group; label: string }> = isParent
+    ? [
+        { id: 'all', label: 'Everyone' },
+        { id: 'teachers', label: 'Teachers' },
+        { id: 'office', label: 'School office' },
+      ]
+    : [
+        { id: 'all', label: 'Everyone' },
+        { id: 'parents', label: 'Parents' },
+        ...(isTeacher ? [] : [{ id: 'teachers' as const, label: 'Teachers' }]),
+        { id: 'office', label: 'School office' },
+      ];
+
+  const query = searchQuery.trim().toLowerCase();
+  const rows = [
+    ...threads
+      .filter((t) => group === 'all' || groupOf(t.peerRole) === group)
+      .filter(
+        (t) =>
+          !query ||
+          `${t.peerName} ${formatRoleLabel(t.peerRole)} ${t.peerContext} ${t.lastMessage.body} ${t.lastMessage.subject || ''}`
+            .toLowerCase()
+            .includes(query)
+      )
+      .map((thread) => ({ at: thread.lastMessage.created_at, thread, notice: null })),
+    ...shownNotices
+      .filter(() => group === 'all' || group === 'office')
+      .filter((n) => !query || `${n.title} ${n.body}`.toLowerCase().includes(query))
+      .map((notice) => ({ at: notice.published_at, thread: null, notice })),
+  ].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
+
+  const openNotice = noticeId ? shownNotices.find((n) => n.id === noticeId) || null : null;
+  const writeLabel = isParent ? 'Write to the school' : 'Write a message';
+  const noticeAudience = (n: Announcement) => {
+    if (n.target_audience === 'teachers') return 'Sent to teachers';
+    if (n.target_audience === 'parents') return 'Sent to parents';
+    if (n.target_audience === 'class') {
+      const cls = classes.find((c) => c.id === n.target_class_id);
+      return cls ? `Sent to ${cls.name} ${cls.arm}`.trim() : 'Sent to one class';
+    }
+    return 'Sent to the whole school';
+  };
+
+  const noticeBody = (n: Announcement) => (
+    <article>
+      <h2 className="text-2xl font-bold leading-tight">{n.title}</h2>
+      <p className="mt-1 text-sm text-slate-600">
+        {formatDateTime(n.published_at)}. {noticeAudience(n)}.
+      </p>
+      <p className="mt-5 max-w-prose whitespace-pre-wrap text-base leading-relaxed [overflow-wrap:anywhere]">{n.body}</p>
+    </article>
+  );
+
+  const bubbles = activeThread && (
+    <ol className="space-y-4">
+      {activeThread.messages.map((m) => {
+        const isMine = m.sender_id === user?.id;
+        const showSubject = m.subject && !/^(re:\s*)*direct message$/i.test(m.subject);
+        return (
+          <li key={m.id} className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
+            <div
+              className={`max-w-[85%] rounded-2xl px-4 py-3 text-base leading-relaxed [overflow-wrap:anywhere] lg:max-w-[70%] ${
+                isMine ? 'rounded-br-md bg-brand text-white' : 'rounded-bl-md bg-slate-100 text-slate-900'
+              }`}
+            >
+              {showSubject && <p className="mb-1 font-bold">{m.subject}</p>}
+              <p className="whitespace-pre-wrap">{m.body}</p>
+            </div>
+            <p className="mt-1 px-1 text-sm text-slate-600">{formatDateTime(m.created_at)}</p>
+          </li>
+        );
+      })}
+    </ol>
+  );
+
+  const replyBox = activeThread?.canReply && (
+    <form onSubmit={handleInlineReply} className="flex items-end gap-2">
+      <textarea
+        rows={1}
+        value={replyText}
+        onChange={(e) => setReplyText(e.target.value)}
+        onKeyDown={(e) => {
+          if (isDesktop && e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            void handleInlineReply();
+          }
+        }}
+        aria-label={`Your reply to ${activeThread.peerName}`}
+        placeholder="Write a reply"
+        className="field max-h-28 min-w-0 flex-1 resize-none"
+      />
+      <button type="submit" disabled={sendingReply || !replyText.trim()} className="btn-main shrink-0">
+        <Send className="h-5 w-5" />
+        <span>{sendingReply ? 'Sending' : 'Send'}</span>
+      </button>
+    </form>
+  );
+  const noReply = activeThread && !activeThread.canReply && (
+    <p className="rounded-xl bg-slate-100 p-4 text-sm text-slate-700">You can no longer reply to this person.</p>
+  );
+
+  // On phones a conversation or a notice is a page of its own.
+  if (!isDesktop && activeThread) {
+    return (
+      <SubPage key={activeThread.peerId} id={`chat:${activeThread.peerId}`} onClose={closeConversation}>
+        <PageHeader
+          title={activeThread.peerName}
+          subtitle={activeThread.peerContext || formatRoleLabel(activeThread.peerRole)}
+          barActions={null}
+        />
+        {bubbles}
+        {noReply && <div className="mt-5">{noReply}</div>}
+        <div ref={threadEndRef} className="scroll-mb-40" />
+        {replyBox && <StickyAction>{replyBox}</StickyAction>}
+      </SubPage>
+    );
+  }
+  if (!isDesktop && openNotice) {
+    return (
+      <SubPage id={`notice:${openNotice.id}`} onClose={closeNotice}>
+        <PageHeader title="School notice" barActions={null} />
+        {noticeBody(openNotice)}
+      </SubPage>
+    );
+  }
+
+  const list = (
+    <ul className="divide-y divide-slate-200">
+      {rows.map(({ at, thread, notice }) => {
+        const selected = isDesktop && (thread ? !noticeId && thread.peerId === selectedPeerId : notice!.id === noticeId);
+        const unread = thread?.unreadCount || 0;
+        return (
+          <li key={thread ? thread.peerId : notice!.id}>
+            <button
+              type="button"
+              aria-current={selected ? 'true' : undefined}
+              onClick={() => {
+                setReplyText('');
+                if (thread) {
+                  setNoticeId(null);
+                  setSelectedPeerId(thread.peerId);
+                } else {
+                  setNoticeId(notice!.id);
+                }
+              }}
+              className={`flex min-h-[72px] w-full items-start gap-3.5 py-3.5 text-left lg:rounded-xl lg:px-3 ${
+                selected ? 'bg-slate-100' : 'hover:bg-slate-50'
+              }`}
+            >
+              {thread ? (
+                groupOf(thread.peerRole) === 'office' && !isAdmin ? (
+                  <OfficeIcon />
+                ) : (
+                  <Avatar name={thread.peerName} />
+                )
+              ) : (
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent text-on-accent">
+                  <Megaphone className="h-5 w-5" />
+                </span>
+              )}
+              <span className="min-w-0 flex-1">
+                <span className="flex items-baseline justify-between gap-3">
+                  <span className="min-w-0 truncate text-base font-bold">
+                    {thread ? (groupOf(thread.peerRole) === 'office' && !isAdmin ? 'School office' : thread.peerName) : isAdmin ? notice!.title : 'School notice'}
+                  </span>
+                  <span className="shrink-0 text-sm text-slate-600">{shortWhen(at)}</span>
+                </span>
+                <span className="flex items-start justify-between gap-3">
+                  <span className={`line-clamp-2 min-w-0 text-sm ${unread ? 'font-bold text-slate-900' : 'text-slate-600'}`}>
+                    {thread
+                      ? `${thread.lastMessage.sender_id === user?.id ? 'You: ' : ''}${thread.lastMessage.body}`
+                      : isAdmin
+                      ? `${noticeAudience(notice!)}. ${notice!.body}`
+                      : `${notice!.title}. ${notice!.body}`}
+                  </span>
+                  {unread > 0 && (
+                    <span className="flex h-6 min-w-[24px] shrink-0 items-center justify-center rounded-full bg-brand px-1.5 text-sm font-bold text-white">
+                      {unread}
+                      <span className="sr-only"> new</span>
+                    </span>
+                  )}
+                </span>
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
 
   return (
     <div>
       <PageHeader
         title="Messages"
-        subtitle={
-          isParent
-            ? 'Chat directly with your child’s form teacher and the school office. School announcements appear on your Overview and Notifications.'
-            : isTeacher
-            ? 'Direct messages with the school office and parents in your form class. School announcements appear on Overview and Notifications.'
-            : 'Direct conversations with parents, teachers, and school staff. School announcements appear on Overview and Notifications.'
-        }
-        helpId={isParent ? 'parent-message-teacher' : isTeacher ? 'teacher-message-parent' : undefined}
         actions={
-          <div className="flex flex-wrap items-center gap-2">
+          <>
             {canPublishAnnouncements && (
-              <button
-                type="button"
-                onClick={() => setAnnModal(true)}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Post Announcement</span>
+              <button type="button" onClick={() => setAnnModal(true)} className="btn-plain">
+                <Megaphone className="h-5 w-5" />
+                <span>Send a school notice</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setMsgSubject('');
-                setMsgBody('');
-                setMsgModal(true);
-              }}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-semibold text-white hover:bg-brand-hover"
-            >
-              <Send className="h-3.5 w-3.5" />
-              <span>New Message</span>
+            <button type="button" onClick={() => openNew()} className="btn-main">
+              <PenLine className="h-5 w-5" />
+              <span>{writeLabel}</span>
             </button>
-          </div>
+          </>
         }
+        barActions={null}
       />
+
+      {!isDesktop && (
+        <PageBand>
+          <Chips label="Show messages from" value={group} options={chipOptions} onChange={setGroup} onBand />
+        </PageBand>
+      )}
 
       {loading ? (
         <SkeletonRows rows={4} cols={2} />
-      ) : threads.length === 0 ? (
+      ) : threads.length === 0 && shownNotices.length === 0 ? (
         <EmptyState
           icon={MessageSquare}
-          title="No conversations yet"
+          title="No messages yet"
           description={
             isParent
-              ? 'Send a direct message to your child’s form teacher or the School Office.'
+              ? 'Write to your child’s form teacher or the school office. Their replies show here.'
               : isTeacher
-              ? 'Message the School Office or parents of students in your form class.'
-              : 'Send a direct message to any parent, teacher, or staff member, or post a school-wide announcement.'
-          }
-          steps={
-            isParent
-              ? [
-                  'Tap Start a conversation below',
-                  'Pick the School Office or your child’s form teacher',
-                  'Replies show up here and in your Notifications bell',
-                ]
-              : isTeacher
-              ? [
-                  'Tap Start a conversation to pick School Office or a parent in your form class',
-                  'For class-wide news, ask the School Office to post an announcement',
-                ]
-              : [
-                  'Tap New Message for a private chat with one person',
-                  'Tap Post Announcement to reach all parents, all teachers, or one class',
-                ]
+              ? 'Write to the school office, or to parents of the class you are form teacher of.'
+              : 'Write to one parent or teacher, or send a notice to the whole school.'
           }
           helpId={isParent ? 'parent-message-teacher' : isTeacher ? 'teacher-message-parent' : undefined}
           action={
-            contacts.length > 0 ? (
-              <button
-                type="button"
-                onClick={() => setMsgModal(true)}
-                className="min-h-[44px] rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover"
-              >
-                Start a conversation
+            !isDesktop && canPublishAnnouncements ? (
+              <button type="button" onClick={() => setAnnModal(true)} className="btn-plain">
+                <Megaphone className="h-5 w-5" />
+                Send a school notice
               </button>
             ) : undefined
           }
         />
       ) : (
-        <div className="grid min-h-[460px] grid-cols-1 overflow-hidden rounded-2xl border border-slate-200 bg-white md:grid-cols-[320px_1fr]">
-          {/* Conversation List */}
-          <div className={`${selectedPeerId ? 'hidden md:flex' : 'flex'} flex-col border-b border-slate-200 md:border-b-0 md:border-r`}>
-            <div className="border-b border-slate-100 p-3">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        <div className="lg:grid lg:grid-cols-[380px_minmax(0,1fr)] lg:gap-10">
+          <div className="lg:max-h-[calc(100dvh-170px)] lg:overflow-y-auto lg:pr-1">
+            {!isDesktop && canPublishAnnouncements && (
+              <button type="button" onClick={() => setAnnModal(true)} className="btn-plain mb-4 w-full">
+                <Megaphone className="h-5 w-5" />
+                <span>Send a school notice</span>
+              </button>
+            )}
+            {isDesktop && (
+              <div className="mb-3">
+                <Chips label="Show messages from" value={group} options={chipOptions} onChange={setGroup} />
+              </div>
+            )}
+            {(threads.length + shownNotices.length > 6 || query) && (
+              <div className="relative mb-2">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-500" />
                 <input
-                  type="text"
+                  type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search conversations..."
-                  className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs outline-none transition placeholder:text-slate-400 focus:border-brand focus:bg-white"
+                  aria-label="Find a message"
+                  placeholder="Find a message"
+                  className="field w-full !pl-11"
                 />
               </div>
-            </div>
-            <div className="max-h-[520px] flex-1 divide-y divide-slate-100 overflow-y-auto">
-              {filteredThreads.length === 0 ? (
-                <p className="px-4 py-8 text-center text-xs text-slate-500">No matching conversations.</p>
-              ) : (
-                filteredThreads.map((t) => {
-                  const selected = t.peerId === selectedPeerId;
-                  return (
-                    <button
-                      key={t.peerId}
-                      type="button"
-                      onClick={() => setSelectedPeerId(t.peerId)}
-                      className={`flex w-full items-start gap-3 px-4 py-3.5 text-left transition ${
-                        selected ? 'bg-blue-50/70' : 'hover:bg-slate-50'
-                      }`}
-                    >
-                      <Avatar name={t.peerName} size="sm" />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <p className="truncate text-sm font-bold text-slate-900">{t.peerName}</p>
-                          <span className="shrink-0 text-[10px] text-slate-400 tabular-nums">
-                            {formatDateTime(t.lastMessage.created_at).split(',')[0]}
-                          </span>
-                        </div>
-                        {t.peerRole && (
-                          <p className="text-[11px] font-medium text-brand">{formatRoleLabel(t.peerRole)}</p>
-                        )}
-                        <div className="mt-1 flex items-center justify-between gap-2">
-                          <p className={`truncate text-xs ${t.unreadCount > 0 ? 'font-semibold text-slate-900' : 'text-slate-500'}`}>
-                            {t.lastMessage.sender_id === user?.id ? 'You: ' : ''}
-                            {t.lastMessage.body}
-                          </p>
-                          {t.unreadCount > 0 && (
-                            <span className="flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-brand px-1.5 text-[10px] font-bold text-white tabular-nums">
-                              {t.unreadCount}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
-
-          {/* Active Conversation Thread */}
-          <div className={`${selectedPeerId ? 'flex' : 'hidden md:flex'} flex-col bg-slate-50/40`}>
-            {!activeThread ? (
-              <div className="flex flex-1 flex-col items-center justify-center px-6 py-16 text-center">
-                <MessageSquare className="h-8 w-8 text-slate-300" />
-                <p className="mt-2 text-sm font-semibold text-slate-700">Select a conversation</p>
-                <p className="mt-1 text-xs text-slate-500">Pick a thread from the left or start a new message.</p>
-              </div>
+            )}
+            {rows.length === 0 ? (
+              <p className="py-8 text-center text-slate-600">
+                {query ? 'No message matches your search.' : 'No messages here yet.'}
+              </p>
             ) : (
-              <>
-                <div className="flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-3">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedPeerId(null)}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 md:hidden"
-                    aria-label="Back to conversations"
-                  >
-                    <ArrowLeft className="h-4 w-4" />
-                  </button>
-                  <Avatar name={activeThread.peerName} size="sm" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-bold text-slate-900">{activeThread.peerName}</p>
-                    <p className="truncate text-[11px] text-slate-500">
-                      {activeThread.peerContext || (activeThread.peerRole ? formatRoleLabel(activeThread.peerRole) : 'School Member')}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="max-h-[420px] flex-1 space-y-3 overflow-y-auto px-4 py-4">
-                  {activeThread.messages.map((m) => {
-                    const isMine = m.sender_id === user?.id;
-                    const showSubject =
-                      m.subject && m.subject !== 'Direct message' && !/^re:\s*direct message$/i.test(m.subject);
-                    return (
-                      <div key={m.id} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
-                        <div
-                          className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm shadow-sm sm:max-w-[72%] ${
-                            isMine
-                              ? 'rounded-br-sm bg-brand text-white'
-                              : 'rounded-bl-sm border border-slate-200 bg-white text-slate-800'
-                          }`}
-                        >
-                          {showSubject && (
-                            <p className={`mb-1 text-[11px] font-semibold ${isMine ? 'text-blue-100' : 'text-brand'}`}>
-                              {m.subject}
-                            </p>
-                          )}
-                          <p className="whitespace-pre-wrap leading-relaxed">{m.body}</p>
-                          <p className={`mt-1 text-[10px] tabular-nums ${isMine ? 'text-blue-100/90' : 'text-slate-400'}`}>
-                            {formatDateTime(m.created_at)}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })}
-                  <div ref={threadEndRef} />
-                </div>
-
-                {activeThread.canReply ? (
-                  <form onSubmit={handleInlineReply} className="border-t border-slate-200 bg-white p-3">
-                    <div className="flex items-end gap-2">
-                      <textarea
-                        rows={1}
-                        value={replyText}
-                        onChange={(e) => setReplyText(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !e.shiftKey) {
-                            e.preventDefault();
-                            void handleInlineReply();
-                          }
-                        }}
-                        placeholder={`Reply to ${activeThread.peerName}...`}
-                        className="max-h-28 min-h-[44px] flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none transition focus:border-brand focus:bg-white"
-                      />
-                      <button
-                        type="submit"
-                        disabled={sendingReply || !replyText.trim()}
-                        className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
-                      >
-                        <Send className="h-3.5 w-3.5" />
-                        <span>Send</span>
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  <div className="border-t border-slate-200 bg-slate-50 p-3">
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        disabled
-                        readOnly
-                        value="You can no longer reply to this person"
-                        aria-label="You can no longer reply to this person"
-                        className="min-h-[44px] flex-1 cursor-not-allowed rounded-xl border border-slate-200 bg-slate-100 px-3.5 text-xs font-medium text-slate-500"
-                      />
-                      <button
-                        type="button"
-                        disabled
-                        className="inline-flex min-h-[44px] shrink-0 cursor-not-allowed items-center justify-center gap-1.5 rounded-xl bg-slate-300 px-4 text-xs font-semibold text-white"
-                      >
-                        <Send className="h-3.5 w-3.5" />
-                        <span>Send</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </>
+              list
             )}
           </div>
+
+          {isDesktop && (
+            <div className="flex h-[calc(100dvh-170px)] min-h-[420px] flex-col border-l border-slate-200 pl-10">
+              {openNotice ? (
+                <div className="overflow-y-auto">{noticeBody(openNotice)}</div>
+              ) : activeThread ? (
+                <>
+                  <div className="flex items-center gap-3.5 border-b border-slate-200 pb-4">
+                    <Avatar name={activeThread.peerName} />
+                    <div className="min-w-0">
+                      <h2 className="truncate text-xl font-bold">{activeThread.peerName}</h2>
+                      <p className="truncate text-sm text-slate-600">
+                        {activeThread.peerContext || formatRoleLabel(activeThread.peerRole)}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex-1 overflow-y-auto py-5 pr-1">
+                    {bubbles}
+                    <div ref={threadEndRef} />
+                  </div>
+                  <div className="[&_.btn-main]:border-2 [&_.btn-main]:border-brand [&_.btn-main]:bg-white [&_.btn-main]:text-brand">
+                    {replyBox || noReply}
+                  </div>
+                </>
+              ) : (
+                <p className="m-auto text-slate-600">Choose a message to read it.</p>
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      <Modal open={annModal} onClose={() => setAnnModal(false)} title="Post School Announcement">
-        <form onSubmit={handlePublishAnnouncement} className="space-y-3.5">
-          <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-            Announcements appear on each member&apos;s Overview and in their Notification bell (not repeated in Messages).
-          </p>
+      {!loading && (
+        <StickyAction>
+          <button type="button" onClick={() => openNew()} className="btn-main">
+            <PenLine className="h-5 w-5" />
+            <span>{writeLabel}</span>
+          </button>
+        </StickyAction>
+      )}
+
+      <Modal
+        open={annModal}
+        onClose={() => setAnnModal(false)}
+        title="Send a school notice"
+        subtitle="It shows on their home page and in their notifications."
+      >
+        <form onSubmit={handlePublishAnnouncement} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700">Title</label>
+            <label className="label" htmlFor="notice-title">Title</label>
             <input
+              id="notice-title"
               type="text"
               required
               value={annTitle}
               onChange={(e) => setAnnTitle(e.target.value)}
-              className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
+              className="field mt-1.5 w-full"
+            />
+          </div>
+          <div>
+            <label className="label" htmlFor="notice-body">Message</label>
+            <textarea
+              id="notice-body"
+              required
+              rows={4}
+              value={annBody}
+              onChange={(e) => setAnnBody(e.target.value)}
+              className="field mt-1.5 w-full"
             />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700">Audience</label>
+              <label className="label" htmlFor="notice-to">Who gets it</label>
               <select
+                id="notice-to"
                 value={annAudience}
-                onChange={(e) => setAnnAudience(e.target.value as 'all' | 'teachers' | 'parents' | 'class')}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+                onChange={(e) => setAnnAudience(e.target.value as typeof annAudience)}
+                className="field mt-1.5 w-full"
               >
-                <option value="all">Whole School</option>
-                <option value="parents">Parents Only</option>
-                <option value="teachers">Teachers Only</option>
-                <option value="class">Specific Class</option>
+                <option value="all">Whole school</option>
+                <option value="parents">Parents</option>
+                <option value="teachers">Teachers</option>
+                <option value="class">One class</option>
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700">Priority</label>
+              <label className="label" htmlFor="notice-priority">How urgent</label>
               <select
+                id="notice-priority"
                 value={annPriority}
-                onChange={(e) => setAnnPriority(e.target.value as 'normal' | 'important' | 'urgent')}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+                onChange={(e) => setAnnPriority(e.target.value as typeof annPriority)}
+                className="field mt-1.5 w-full"
               >
                 <option value="normal">Normal</option>
                 <option value="important">Important</option>
@@ -928,11 +1042,12 @@ export function CommunicationModule({ allowAnnouncements = true }: { allowAnnoun
           </div>
           {annAudience === 'class' && (
             <div>
-              <label className="block text-xs font-medium text-slate-700">Target Class</label>
+              <label className="label" htmlFor="notice-class">Class</label>
               <select
+                id="notice-class"
                 value={annClassId}
                 onChange={(e) => setAnnClassId(e.target.value)}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+                className="field mt-1.5 w-full"
               >
                 {classes.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -942,407 +1057,248 @@ export function CommunicationModule({ allowAnnouncements = true }: { allowAnnoun
               </select>
             </div>
           )}
-          <div>
-            <label className="block text-xs font-medium text-slate-700">Message</label>
-            <textarea
-              required
-              rows={4}
-              value={annBody}
-              onChange={(e) => setAnnBody(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-200 p-3 text-sm"
-            />
-          </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setAnnModal(false)} className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs">
-              Cancel
-            </button>
-            <button type="submit" disabled={saving} className="min-h-[40px] rounded-lg bg-brand px-4 text-xs font-semibold text-white">
-              {saving ? 'Publishing...' : 'Publish'}
-            </button>
-          </div>
+          <button type="submit" disabled={saving} className="btn-main w-full">
+            {saving ? 'Sending' : 'Send notice'}
+          </button>
         </form>
       </Modal>
 
-      <Modal open={msgModal} onClose={() => { setMsgModal(false); setPickerOpen(false); }} title="New Message">
+      <Modal
+        open={msgModal}
+        onClose={() => {
+          setMsgModal(false);
+          setPickerOpen(false);
+        }}
+        title={writeLabel}
+      >
         <form onSubmit={handleSendMessage} className="space-y-4">
-          {contacts.length === 0 && (
-            <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
-              No one is available to message yet. Parents can message the school office and their child&apos;s form teacher; form teachers can message the school office and parents of their form class.
-            </p>
-          )}
-
-          {/* Recipient Selection */}
           <div>
-            <label className="mb-1.5 block text-xs font-semibold text-slate-700">To</label>
-            {isParent ? (
-              <div className="space-y-2">
-                {officeContacts.map((c) => {
-                  const selected = recipientId === c.user_id;
-                  const name = getContactDisplayName(c);
-                  return (
-                    <button
-                      key={c.user_id}
-                      type="button"
-                      onClick={() => setRecipientId(c.user_id)}
-                      className={`flex min-h-[56px] w-full items-center gap-3 rounded-xl border p-3 text-left transition ${
-                        selected
-                          ? 'border-brand bg-blue-50/70 ring-1 ring-brand/20'
-                          : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-700">
-                        <Building2 className="h-5 w-5" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold text-slate-900">School Office</p>
-                        <p className="truncate text-xs text-slate-500">
-                          {name}{duplicateNames.has(name.toLowerCase()) && c.profile.email ? ` · ${c.profile.email}` : ''}
-                        </p>
-                      </div>
-                      {selected && <Check className="h-4 w-4 shrink-0 text-brand" />}
-                    </button>
-                  );
-                })}
-
-                {teacherContacts.map((c) => {
-                  const selected = recipientId === c.user_id;
-                  const name = getContactDisplayName(c);
-                  return (
-                    <button
-                      key={c.user_id}
-                      type="button"
-                      onClick={() => setRecipientId(c.user_id)}
-                      className={`flex min-h-[56px] w-full items-center gap-3 rounded-xl border p-3 text-left transition ${
-                        selected
-                          ? 'border-brand bg-blue-50/70 ring-1 ring-brand/20'
-                          : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                      }`}
-                    >
-                      <Avatar name={name} size="sm" />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold text-slate-900">{name}</p>
-                        <p className="truncate text-xs text-slate-600">{c.context || 'Form teacher'}</p>
-                      </div>
-                      {selected && <Check className="h-4 w-4 shrink-0 text-brand" />}
-                    </button>
-                  );
-                })}
-
+            <p className="label">To</p>
+            {contacts.length === 0 ? (
+              <p className="mt-1.5 rounded-xl bg-amber-50 p-4 text-sm text-amber-950">
+                {isParent
+                  ? 'There is no one to write to yet. The school office and your child’s form teacher show here.'
+                  : 'There is no one to write to yet.'}
+              </p>
+            ) : isParent ? (
+              <div className="divide-y divide-slate-200">
+                {[...officeContacts, ...teacherContacts].map((c) => (
+                  <PersonRow
+                    key={c.user_id}
+                    name={isAdminRole(c.role) ? 'School office' : getContactDisplayName(c)}
+                    detail={isAdminRole(c.role) ? describe(c, getContactDisplayName(c)) : c.context || 'Form teacher'}
+                    office={isAdminRole(c.role)}
+                    selected={recipientId === c.user_id}
+                    onClick={() => setRecipientId(c.user_id)}
+                  />
+                ))}
                 {missingFormTeacherHints.length > 0 && (
-                  <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-xs text-amber-900">
-                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-                    <p>
-                      {missingFormTeacherHints.length === 1
-                        ? `${missingFormTeacherHints[0].studentName}’s class (${missingFormTeacherHints[0].classLabel}) does not have a form teacher assigned yet. Message School Office if you need help.`
-                        : `Some of your children’s classes do not have a form teacher assigned yet (${missingFormTeacherHints
-                            .map((h) => `${h.studentName} · ${h.classLabel}`)
-                            .join(', ')}). Message School Office if you need help.`}
-                    </p>
-                  </div>
+                  <p className="pt-3 text-sm text-slate-600">
+                    {missingFormTeacherHints.length === 1
+                      ? `${missingFormTeacherHints[0].studentName}’s class has no form teacher yet.`
+                      : `These children’s classes have no form teacher yet: ${missingFormTeacherHints
+                          .map((h) => h.studentName)
+                          .join(', ')}.`}{' '}
+                    Write to the school office.
+                  </p>
                 )}
               </div>
             ) : (
               <button
                 type="button"
-                disabled={contacts.length === 0}
                 onClick={() => {
                   setPickerSearch('');
                   setPickerOpen(true);
                 }}
-                className="flex min-h-[52px] w-full items-center gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-left transition hover:border-slate-300 hover:bg-slate-50 disabled:opacity-50"
+                className="mt-1.5 flex min-h-[56px] w-full items-center gap-3 rounded-xl border border-slate-400 bg-white px-3.5 py-2 text-left hover:bg-slate-50"
               >
                 {selectedContact ? (
                   <>
                     <Avatar name={getContactDisplayName(selectedContact)} size="sm" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-slate-900">
-                        {getContactDisplayName(selectedContact)}
-                      </p>
-                      <p className="truncate text-xs text-slate-500">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-bold">{getContactDisplayName(selectedContact)}</span>
+                      <span className="block truncate text-sm text-slate-600">
                         {selectedContact.context || formatRoleLabel(selectedContact.role)}
-                      </p>
-                    </div>
+                      </span>
+                    </span>
                   </>
                 ) : (
-                  <span className="flex-1 text-sm text-slate-500">Choose a recipient...</span>
+                  <span className="flex-1 text-slate-600">Choose a person</span>
                 )}
-                <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                <ChevronRight className="h-5 w-5 shrink-0 text-slate-500" />
               </button>
             )}
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700">Topic (optional)</label>
-            <input
-              type="text"
-              value={msgSubject}
-              onChange={(e) => setMsgSubject(e.target.value)}
-              placeholder="e.g. Question about classwork"
-              className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700">Message</label>
+            <label className="label" htmlFor="message-body">Message</label>
             <textarea
+              id="message-body"
               required
               rows={4}
               value={msgBody}
               onChange={(e) => setMsgBody(e.target.value)}
-              placeholder="Write your message..."
-              className="mt-1 w-full rounded-lg border border-slate-200 p-3 text-sm"
+              className="field mt-1.5 w-full"
             />
           </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setMsgModal(false);
-                setPickerOpen(false);
-              }}
-              className="min-h-[44px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving || !recipientId || contacts.length === 0}
-              className="min-h-[44px] rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
-            >
-              {saving ? 'Sending...' : 'Send Message'}
-            </button>
+          <div>
+            <label className="label" htmlFor="message-topic">What it is about (you can leave this empty)</label>
+            <input
+              id="message-topic"
+              type="text"
+              value={msgSubject}
+              onChange={(e) => setMsgSubject(e.target.value)}
+              className="field mt-1.5 w-full"
+            />
           </div>
+          <button type="submit" disabled={saving || !recipientId || !msgBody.trim()} className="btn-main w-full">
+            <Send className="h-5 w-5" />
+            {saving ? 'Sending' : 'Send message'}
+          </button>
         </form>
       </Modal>
 
-      {/* Custom Recipient Picker (full-height bottom sheet on phones, centered sheet on desktop) */}
-      {pickerOpen &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            className="no-print fixed inset-0 z-[60] flex items-end justify-center bg-slate-900/40 sm:items-center sm:p-4"
-            onMouseDown={(e) => {
-              if (e.target === e.currentTarget) setPickerOpen(false);
-            }}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label="Choose recipient"
-              className="flex h-[100dvh] w-full flex-col bg-white pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] shadow-2xl sm:h-[640px] sm:max-h-[85dvh] sm:max-w-lg sm:rounded-2xl sm:border sm:border-slate-200 sm:p-0"
-            >
-              <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">Choose recipient</h2>
-                  <p className="text-xs text-slate-500">
-                    {isTeacher
-                      ? 'School Office and parents of your form class'
-                      : `${contacts.length} active member${contacts.length === 1 ? '' : 's'}`}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPickerOpen(false)}
-                  aria-label="Close recipient picker"
-                  className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-
-              <div className="shrink-0 space-y-3 border-b border-slate-200 bg-white px-4 py-3">
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="search"
-                    autoFocus
-                    value={pickerSearch}
-                    onChange={(e) => setPickerSearch(e.target.value)}
-                    placeholder={isTeacher ? 'Search parents, children, or classes...' : 'Search name, email, or child...'}
-                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm outline-none focus:border-brand focus:bg-white"
-                  />
-                </div>
-
-                {isAdmin && (
-                  <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-100 p-1">
-                    {([
-                      { id: 'all', label: 'All' },
-                      { id: 'office', label: 'Office' },
-                      { id: 'teachers', label: 'Teachers' },
-                      { id: 'parents', label: 'Parents' },
-                    ] as const).map((seg) => (
-                      <button
-                        key={seg.id}
-                        type="button"
-                        onClick={() => setAdminSegment(seg.id)}
-                        className={`min-h-[38px] rounded-lg px-2 text-xs font-semibold transition ${
-                          adminSegment === seg.id
-                            ? 'bg-white text-slate-900 shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {seg.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="flex-1 overflow-y-auto">
-                {isTeacher ? (
-                  <div>
-                    {/* School Office */}
-                    {filteredOfficeForTeacher.length > 0 && (
-                      <div>
-                        <div className="sticky top-0 z-10 border-b border-slate-100 bg-slate-50 px-4 py-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                          School Office
-                        </div>
-                        <div className="divide-y divide-slate-100">
-                          {filteredOfficeForTeacher.map((c) => {
-                            const name = getContactDisplayName(c);
-                            const selected = recipientId === c.user_id;
-                            return (
-                              <button
-                                key={c.user_id}
-                                type="button"
-                                onClick={() => {
-                                  setRecipientId(c.user_id);
-                                  setPickerOpen(false);
-                                }}
-                                className={`flex min-h-[56px] w-full items-center gap-3 px-4 py-3 text-left transition ${
-                                  selected ? 'bg-blue-50/70' : 'hover:bg-slate-50'
-                                }`}
-                              >
-                                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-700">
-                                  <Building2 className="h-5 w-5" />
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                  <p className="truncate text-sm font-semibold text-slate-900">School Office</p>
-                                  <p className="truncate text-xs text-slate-500">
-                                    {name}{duplicateNames.has(name.toLowerCase()) && c.profile.email ? ` · ${c.profile.email}` : ''}
-                                  </p>
-                                </div>
-                                {selected && <Check className="h-4 w-4 shrink-0 text-brand" />}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Parents grouped by class > child */}
-                    {teacherGroupedParents.map((clsGroup) => (
-                      <div key={clsGroup.classId}>
-                        <div className="sticky top-0 z-10 border-y border-slate-100 bg-slate-50 px-4 py-2 text-[11px] font-bold uppercase tracking-wide text-slate-600">
-                          {clsGroup.classLabel}
-                        </div>
-                        <div className="divide-y divide-slate-100">
-                          {clsGroup.children.map((child) => (
-                            <div key={child.studentId} className="bg-white">
-                              <p className="px-4 pt-2.5 text-[11px] font-semibold text-slate-500">
-                                {child.studentName}
-                              </p>
-                              {child.parents.map((p) => {
-                                const name = getContactDisplayName(p);
-                                const selected = recipientId === p.user_id;
-                                return (
-                                  <button
-                                    key={`${child.studentId}:${p.user_id}`}
-                                    type="button"
-                                    onClick={() => {
-                                      setRecipientId(p.user_id);
-                                      setPickerOpen(false);
-                                    }}
-                                    className={`flex min-h-[52px] w-full items-center gap-3 px-4 py-2.5 text-left transition ${
-                                      selected ? 'bg-blue-50/70' : 'hover:bg-slate-50'
-                                    }`}
-                                  >
-                                    <Avatar name={name} size="sm" />
-                                    <div className="min-w-0 flex-1">
-                                      <p className="truncate text-sm font-semibold text-slate-900">{name}</p>
-                                      <p className="truncate text-xs text-slate-500">
-                                        {duplicateNames.has(name.toLowerCase()) && p.profile.email
-                                          ? p.profile.email
-                                          : p.context || `Parent of ${child.studentName}`}
-                                      </p>
-                                    </div>
-                                    {selected && <Check className="h-4 w-4 shrink-0 text-brand" />}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-
-                    {filteredOfficeForTeacher.length === 0 && teacherGroupedParents.length === 0 && (
-                      <p className="px-4 py-10 text-center text-xs text-slate-500">
-                        {pickerSearch.trim()
-                          ? 'No matching contacts found.'
-                          : 'You are not assigned as a form teacher yet, so only School Office can be messaged.'}
-                      </p>
-                    )}
-                  </div>
-                ) : adminSections.length === 0 ? (
-                  <p className="px-4 py-10 text-center text-xs text-slate-500">
-                    No matching contacts found.
-                  </p>
-                ) : (
-                  adminSections.map((section) => (
-                    <div key={section.key}>
-                      <div className="sticky top-0 z-10 border-b border-slate-100 bg-slate-50 px-4 py-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                        {section.title} ({section.items.length})
-                      </div>
-                      <div className="divide-y divide-slate-100">
-                        {section.items.map((c) => {
-                          const name = getContactDisplayName(c);
-                          const selected = recipientId === c.user_id;
-                          const showEmail = duplicateNames.has(name.toLowerCase()) && Boolean(c.profile.email);
-                          const roleChipTone = isAdminRole(c.role)
-                            ? 'bg-slate-100 text-slate-700'
-                            : c.role === 'teacher'
-                            ? 'bg-blue-50 text-blue-700'
-                            : 'bg-emerald-50 text-emerald-700';
-                          return (
-                            <button
-                              key={c.user_id}
-                              type="button"
-                              onClick={() => {
-                                setRecipientId(c.user_id);
-                                setPickerOpen(false);
-                              }}
-                              className={`flex min-h-[60px] w-full items-center gap-3 px-4 py-3 text-left transition ${
-                                selected ? 'bg-blue-50/70' : 'hover:bg-slate-50'
-                              }`}
-                            >
-                              <Avatar name={name} size="sm" />
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-2">
-                                  <p className="truncate text-sm font-semibold text-slate-900">{name}</p>
-                                  <span
-                                    className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${roleChipTone}`}
-                                  >
-                                    {formatRoleLabel(c.role)}
-                                  </span>
-                                </div>
-                                <p className="truncate text-xs text-slate-500">
-                                  {c.context || formatRoleLabel(c.role)}
-                                  {showEmail ? ` · ${c.profile.email}` : ''}
-                                </p>
-                              </div>
-                              {selected && <Check className="h-4 w-4 shrink-0 text-brand" />}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
+      <Modal open={msgModal && pickerOpen} onClose={() => setPickerOpen(false)} title="Choose a person">
+        <div className="min-h-[60dvh] sm:min-h-[420px]">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-500" />
+            <input
+              type="search"
+              value={pickerSearch}
+              onChange={(e) => setPickerSearch(e.target.value)}
+              aria-label="Find a person"
+              placeholder={isTeacher ? 'Parent, child or class' : 'Name or email'}
+              className="field w-full !pl-11"
+            />
+          </div>
+          {isAdmin && (
+            <div className="mt-3">
+              <Chips
+                label="Show people"
+                value={adminSegment}
+                onChange={setAdminSegment}
+                options={[
+                  { id: 'all', label: 'Everyone' },
+                  { id: 'parents', label: 'Parents' },
+                  { id: 'teachers', label: 'Teachers' },
+                  { id: 'office', label: 'Office' },
+                ]}
+              />
             </div>
-          </div>,
-          document.body
-        )}
+          )}
+
+          {isTeacher ? (
+            <>
+              {filteredOfficeForTeacher.length > 0 && (
+                <PeopleGroup title="School office">
+                  {filteredOfficeForTeacher.map((c) => (
+                    <PersonRow
+                      key={c.user_id}
+                      name="School office"
+                      detail={describe(c, getContactDisplayName(c))}
+                      office
+                      selected={recipientId === c.user_id}
+                      onClick={() => choose(c.user_id)}
+                    />
+                  ))}
+                </PeopleGroup>
+              )}
+              {teacherGroupedParents.map((g) => (
+                <PeopleGroup key={g.classId} title={`${g.classLabel} parents`}>
+                  {g.children.flatMap((child) =>
+                    child.parents.map((p) => (
+                      <PersonRow
+                        key={`${child.studentId}:${p.user_id}`}
+                        name={getContactDisplayName(p)}
+                        detail={describe(p, `Parent of ${child.studentName}`)}
+                        selected={recipientId === p.user_id}
+                        onClick={() => choose(p.user_id)}
+                      />
+                    ))
+                  )}
+                </PeopleGroup>
+              ))}
+              {filteredOfficeForTeacher.length === 0 && teacherGroupedParents.length === 0 && (
+                <p className="py-10 text-center text-slate-600">
+                  {pickerSearch.trim() ? 'No one matches your search.' : 'There is no one to write to yet.'}
+                </p>
+              )}
+              {!pickerSearch.trim() && teacherParentLinks.length === 0 && filteredOfficeForTeacher.length > 0 && (
+                <p className="mt-4 text-sm text-slate-600">Form teachers can also write to the parents of their class.</p>
+              )}
+            </>
+          ) : adminSections.length === 0 ? (
+            <p className="py-10 text-center text-slate-600">No one matches your search.</p>
+          ) : (
+            adminSections.map((section) => (
+              <PeopleGroup key={section.key} title={section.title}>
+                {section.items.map((c) => (
+                  <PersonRow
+                    key={c.user_id}
+                    name={getContactDisplayName(c)}
+                    detail={describe(c, c.context || formatRoleLabel(c.role))}
+                    selected={recipientId === c.user_id}
+                    onClick={() => choose(c.user_id)}
+                  />
+                ))}
+              </PeopleGroup>
+            ))
+          )}
+        </div>
+      </Modal>
     </div>
+  );
+}
+
+function OfficeIcon() {
+  return (
+    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-slate-100 text-brand">
+      <Building2 className="h-5 w-5" />
+    </span>
+  );
+}
+
+function PeopleGroup({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="mt-5">
+      <h3 className="text-base font-bold">{title}</h3>
+      <div className="divide-y divide-slate-200">{children}</div>
+    </section>
+  );
+}
+
+function PersonRow({
+  name,
+  detail,
+  office = false,
+  selected,
+  onClick,
+}: {
+  name: string;
+  detail: string;
+  office?: boolean;
+  selected: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onClick}
+      className="flex min-h-[64px] w-full items-center gap-3.5 py-2.5 text-left hover:bg-slate-50"
+    >
+      {office ? <OfficeIcon /> : <Avatar name={name} />}
+      <span className="min-w-0 flex-1">
+        <span className="block text-base font-bold [overflow-wrap:anywhere]">{name}</span>
+        <span className="block text-sm text-slate-600 [overflow-wrap:anywhere]">{detail}</span>
+      </span>
+      <span
+        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${
+          selected ? 'border-brand bg-brand text-white' : 'border-slate-400'
+        }`}
+      >
+        {selected && <Check className="h-4 w-4" strokeWidth={3} />}
+      </span>
+    </button>
   );
 }

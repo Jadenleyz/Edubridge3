@@ -209,7 +209,7 @@ export function SupabaseSetupWizard({ onBack }: { onBack?: () => void }) {
             </div>
             <div className="min-w-0">
               <p className="truncate font-display text-base font-bold leading-tight">Database Setup</p>
-              <p className="truncate text-[11px] text-white/75">3 quick steps to go live</p>
+              <p className="truncate text-xs text-white/75">3 quick steps to go live</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -217,7 +217,7 @@ export function SupabaseSetupWizard({ onBack }: { onBack?: () => void }) {
               <button
                 type="button"
                 onClick={onBack}
-                className="min-h-[38px] rounded-lg border border-white/25 px-3 text-xs font-semibold text-white hover:bg-white/10"
+                className="btn-plain btn-small border-white/25"
               >
                 Back
               </button>
@@ -258,7 +258,7 @@ export function SupabaseSetupWizard({ onBack }: { onBack?: () => void }) {
                     value={probeUrl}
                     onChange={(e) => setProbeUrl(e.target.value)}
                     placeholder="https://abcdefg.supabase.co"
-                    className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 font-mono text-xs text-slate-900 focus:border-brand focus:outline-none"
+                    className="field mt-1.5 w-full"
                   />
                 </label>
                 <label className="block sm:col-span-2">
@@ -269,14 +269,14 @@ export function SupabaseSetupWizard({ onBack }: { onBack?: () => void }) {
                     value={probeKey}
                     onChange={(e) => setProbeKey(e.target.value)}
                     placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpX9..."
-                    className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 font-mono text-xs text-slate-900 focus:border-brand focus:outline-none"
+                    className="field mt-1.5 w-full"
                   />
                 </label>
                 <div className="sm:col-span-2">
                   <button
                     type="submit"
                     disabled={probing}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-brand px-5 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-60"
+                    className="btn-main"
                   >
                     <KeyRound className="h-4 w-4" />
                     <span>{probing ? 'Checking...' : 'Verify connection'}</span>
@@ -303,7 +303,7 @@ export function SupabaseSetupWizard({ onBack }: { onBack?: () => void }) {
                 <button
                   type="button"
                   onClick={handleCopySql}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover"
+                  className="btn-main"
                 >
                   {copiedSql ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
                   <span>{copiedSql ? 'Copied!' : 'Copy SQL'}</span>
@@ -311,7 +311,7 @@ export function SupabaseSetupWizard({ onBack }: { onBack?: () => void }) {
                 <button
                   type="button"
                   onClick={handleDownloadSql}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  className="btn-plain"
                 >
                   <Download className="h-4 w-4" />
                   <span>Download .sql</span>
@@ -356,7 +356,7 @@ export function SupabaseSetupWizard({ onBack }: { onBack?: () => void }) {
                   type="button"
                   disabled={probing || !probeUrl || !probeKey}
                   onClick={() => void handleVerify()}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  className="btn-plain btn-small"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${probing ? 'animate-spin' : ''}`} />
                   <span>Re-check now</span>
@@ -393,7 +393,7 @@ export function SupabaseSetupWizard({ onBack }: { onBack?: () => void }) {
                 </p>
               )}
 
-              <p className="mt-4 text-[11px] text-slate-500">
+              <p className="mt-4 text-xs text-slate-500">
                 Reminder: your hosting provider (e.g. Vercel) only needs two environment variables:{' '}
                 <code className="font-mono text-slate-700">VITE_SUPABASE_URL</code> and{' '}
                 <code className="font-mono text-slate-700">VITE_SUPABASE_ANON_KEY</code>.

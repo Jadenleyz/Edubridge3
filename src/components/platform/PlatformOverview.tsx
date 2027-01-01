@@ -82,7 +82,7 @@ export function PlatformOverview({
                         {usageError ? s.domain || s.slug : last ? `Last sign-in ${formatDate(last)}` : 'Never signed in'}
                       </span>
                     </span>
-                    <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${STATUS_META[s.status].badgeClass}`}>
+                    <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${STATUS_META[s.status].badgeClass}`}>
                       {STATUS_META[s.status].label}
                     </span>
                   </button>

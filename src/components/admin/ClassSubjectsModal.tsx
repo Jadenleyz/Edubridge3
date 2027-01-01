@@ -57,7 +57,7 @@ export function ClassSubjectsModal({
     ]).then(([s, links]) => {
       if (!live) return;
       const error = s.error || links.error;
-      if (error) return notify('error', 'Could not load subjects', error.message);
+      if (error) return notify('error', 'Subjects did not load', error.message);
       const list = (s.data as Subject[]) || [];
       setSubjects(list);
       const mine = (links.data || []).filter((l) => l.class_id === applyTo);
@@ -119,17 +119,17 @@ export function ClassSubjectsModal({
       onSaved();
       onClose();
     } catch (err) {
-      notify('error', 'Could not save subjects', (err as { message?: string }).message);
+      notify('error', 'The subjects were not saved', (err as { message?: string }).message);
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <Modal open={Boolean(target)} onClose={onClose} title="Class subjects">
-      <label className="block text-xs font-medium text-slate-700">
-        Add to
-        <select value={applyTo} onChange={(e) => setApplyTo(e.target.value)} className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-300 px-2 text-sm">
+    <Modal open={Boolean(target)} onClose={onClose} title="Subjects">
+      <label className="label">
+        For
+        <select value={applyTo} onChange={(e) => setApplyTo(e.target.value)} className="field mt-1.5 w-full">
           <option value="all">All classes</option>
           {classes.map((c) => (
             <option key={c.id} value={c.id}>
@@ -140,10 +140,10 @@ export function ClassSubjectsModal({
       </label>
       {applyTo === 'all' && (
         <>
-          <button type="button" disabled={busy || !classes.length} onClick={() => void save(true)} className="mt-3 min-h-[44px] w-full rounded-lg bg-brand text-sm font-semibold text-white disabled:opacity-50">
+          <button type="button" disabled={busy || !classes.length} onClick={() => void save(true)} className="btn-plain mt-4 w-full">
             Fill every class with usual subjects
           </button>
-          <p className="mt-3 text-xs text-slate-500">Or pick your own for all classes:</p>
+          <p className="mt-5 font-bold">Or choose them yourself</p>
         </>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
@@ -153,8 +153,8 @@ export function ClassSubjectsModal({
             type="button"
             aria-pressed={picked.includes(n)}
             onClick={() => toggle(n)}
-            className={`min-h-[38px] rounded-full border px-3 text-xs font-semibold ${
-              picked.includes(n) ? 'border-brand bg-brand text-white' : 'border-slate-300 bg-white text-slate-700'
+            className={`min-h-[44px] rounded-xl border px-4 text-sm font-bold ${
+              picked.includes(n) ? 'border-brand bg-brand text-white' : 'border-slate-400 bg-white text-slate-900'
             }`}
           >
             {n}
@@ -166,15 +166,15 @@ export function ClassSubjectsModal({
         value={typed}
         onChange={(e) => setTyped(e.target.value)}
         placeholder="Other subjects, separated by commas"
-        className="mt-3 min-h-[42px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+        className="field mt-3 w-full"
       />
       <button
         type="button"
         disabled={busy || !classes.length || (applyTo === 'all' && !picked.length && !typed.trim())}
         onClick={() => void save()}
-        className="mt-3 min-h-[44px] w-full rounded-lg bg-brand text-sm font-semibold text-white disabled:opacity-50"
+        className="btn-main mt-4 w-full"
       >
-        {busy ? 'Saving…' : 'Save subjects'}
+        {busy ? 'Saving' : 'Save subjects'}
       </button>
     </Modal>
   );

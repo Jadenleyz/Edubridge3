@@ -1,15 +1,17 @@
 import { examsForTerm, subjectsForClass } from '../../lib/scope';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Award, CheckCircle2, Eye, FileText, Plus, Printer, RotateCcw, Save, Send } from 'lucide-react';
+import { Award, BookOpen, CheckCircle2, Clock, Download, FileText, Plus, Printer, Send, SlidersHorizontal } from 'lucide-react';
 import { useAuth, useSchool } from '../../context/AuthContext';
-import { calculateGrade, formatDateTime } from '../../lib/formatters';
+import { fetchAllRows } from '../../lib/fetchAll';
+import { calculateGrade } from '../../lib/formatters';
 import { CATEGORY_LABELS, categoriesForLevels, type LevelCategory } from '../../lib/school';
 import {
-  cellTotal,
+  cellFromSaved,
   clearLocalScoreDraft,
   formatDraftSavedTime,
-  formatScoreInput,
   hasAnyScore,
+  isScoreComplete,
+  isTooHigh,
   loadLocalScoreDraftEntry,
   parseScoreInput,
   saveLocalScoreDraft,
@@ -29,19 +31,39 @@ import type {
   Teacher,
   Term,
 } from '../../types/database';
-import { useStickyBarOffset, useUnsavedChangesWarning } from '../shared/AttendanceTools';
+import { useUnsavedChangesWarning } from '../shared/AttendanceTools';
 import { buildReportCardPdf, downloadPdfFile } from '../../lib/sharePdf';
-import { BatchReportCardsModal, ReportCardModal, ReportSheetContent, type BatchReportItem } from '../shared/PrintViews';
+import { BatchReportCardsModal, ReportSheetContent, type BatchReportItem } from '../shared/PrintViews';
+import { ScoreSheet } from '../shared/ScoreSheet';
+import { VoiceScoreEntry } from '../shared/VoiceScoreEntry';
 import { ClassResultsSheet, type ClassResultSubmissionRow } from '../teacher/ClassResultsPage';
-import { ConfirmDialog, EmptyState, Modal, PageHeader, ResponsiveTable, SkeletonRows, StatusText } from '../ui/Primitives';
+import { Meter, PageBand, StickyAction, SubPage, useIsDesktop } from '../layout/Band';
+import { barIcon, btnMain, btnPlain, textLink } from '../ui/buttons';
+import { Chips } from '../ui/Chips';
+import { Fold } from '../ui/Fold';
+import { List, ListRow } from '../ui/ListRow';
+import { Avatar, ConfirmDialog, EmptyState, Modal, PageHeader, SkeletonRows } from '../ui/Primitives';
 import { useToast } from '../ui/Toast';
+
+type ResultsTab = 'exams' | 'scores' | 'reports' | 'subjects' | 'sessions';
+const TABS: Array<{ id: ResultsTab; label: string }> = [
+  { id: 'exams', label: 'Exams' },
+  { id: 'scores', label: 'Scores' },
+  { id: 'reports', label: 'Report cards' },
+  { id: 'subjects', label: 'Subjects' },
+  { id: 'sessions', label: 'Terms' },
+];
+/** Report cards drawn at once, so a big school's page stays quick. */
+const PAGE = 60;
+const classLabel = (c?: { name: string; arm: string } | null) => (c ? `${c.name} ${c.arm}`.trim() : '');
 
 export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) => void } = {}) {
   const { activeSchool, settings, currentAcademicSession, currentTerm, refreshWorkspace, user } = useAuth();
   const { meta } = useSchool();
   const { notify } = useToast();
+  const desktop = useIsDesktop();
 
-  const [tab, setTab] = useState<'exams' | 'scores' | 'reports' | 'subjects' | 'sessions'>('exams');
+  const [tab, setTab] = useState<ResultsTab>('exams');
   const [sessions, setSessions] = useState<AcademicSession[]>([]);
   const [terms, setTerms] = useState<Term[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
@@ -61,13 +83,16 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
   const [scoreDrafts, setScoreDrafts] = useState<Record<string, ScoreDraftCell>>({});
   const existingScoreIdsRef = useRef<Set<string>>(new Set());
   const [scoreDirty, setScoreDirty] = useState(false);
+  /** What was typed in boxes that are over the limit, by `studentId:field`. */
+  const [tooHigh, setTooHigh] = useState<Record<string, string>>({});
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
   const [scorePickerOpen, setScorePickerOpen] = useState(false);
   const [saveScoresConfirmOpen, setSaveScoresConfirmOpen] = useState(false);
   useUnsavedChangesWarning(scoreDirty);
 
   // Report pack filtering
-  const [reportExamFilter, setReportExamFilter] = useState('');
+  /** Empty means every exam. Null until the newest exam with report cards is known. */
+  const [reportExamFilter, setReportExamFilter] = useState<string | null>(null);
   const [reportClassFilter, setReportClassFilter] = useState('');
   const [batchPack, setBatchPack] = useState<BatchReportItem[] | null>(null);
   const [preparingPack, setPreparingPack] = useState(false);
@@ -76,9 +101,14 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
   const [examModal, setExamModal] = useState(false);
   const [subjectModal, setSubjectModal] = useState(false);
   const [sessionModal, setSessionModal] = useState(false);
-  const [publishExam, setPublishExam] = useState<Examination | null>(null);
-  const [publishAuditLoading, setPublishAuditLoading] = useState(false);
-  const [publishUnassignedWithScores, setPublishUnassignedWithScores] = useState<Set<string>>(() => new Set());
+  const [examId, setExamId] = useState('');
+  const [examPickerOpen, setExamPickerOpen] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [publishClass, setPublishClass] = useState<{ exam: Examination; cls: SchoolClass } | null>(null);
+  const [termToSet, setTermToSet] = useState<Term | null>(null);
+  const [shownCards, setShownCards] = useState(PAGE);
+  /** Classes with no form teacher that already have scores in the chosen exam. */
+  const [scoredWithoutTeacher, setScoredWithoutTeacher] = useState<Set<string>>(() => new Set());
   const [publishingClassId, setPublishingClassId] = useState<string | null>(null);
   const [reviewContext, setReviewContext] = useState<{
     exam: Examination;
@@ -91,7 +121,6 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
   const [reviewLoading, setReviewLoading] = useState(false);
   const [sendBackTarget, setSendBackTarget] = useState<{ exam: Examination; cls: SchoolClass } | null>(null);
   const [sendBackNote, setSendBackNote] = useState('');
-  const [viewReport, setViewReport] = useState<{ card: ReportCard; scores: StudentScore[] } | null>(null);
   const [editingRemarksCard, setEditingRemarksCard] = useState<ReportCard | null>(null);
   const [editingRemarksScores, setEditingRemarksScores] = useState<StudentScore[]>([]);
   const [editingRemarksLoading, setEditingRemarksLoading] = useState(false);
@@ -100,34 +129,38 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
   const [saving, setSaving] = useState(false);
 
   // Form states
-  const [examTitle, setExamTitle] = useState('First Term Terminal Examination');
+  const [examTitle, setExamTitle] = useState('');
   const [examStart, setExamStart] = useState('');
   const [subjName, setSubjName] = useState('');
   const [subjCode, setSubjCode] = useState('');
   const [subjLevel, setSubjLevel] = useState<'all' | LevelCategory>('all');
-  const [sessName, setSessName] = useState('2026/2027');
+  const [sessName, setSessName] = useState('');
   const [sessStart, setSessStart] = useState('');
   const [sessEnd, setSessEnd] = useState('');
 
   const loadBase = useCallback(async () => {
     if (!activeSchool) return;
-    setLoading(true);
     try {
       const sb = requireSupabase();
-      const [sessRes, termRes, subjRes, clsRes, tchRes, examRes, rcRes, subRes] = await Promise.all([
+      const [sessRes, termRes, subjRes, clsRes, tchRes, examRes, rcList, subRes] = await Promise.all([
         sb.from('academic_sessions').select('*').eq('school_id', activeSchool.id).order('start_date', { ascending: false }),
         sb.from('terms').select('*').eq('school_id', activeSchool.id).order('term_order'),
         sb.from('subjects').select('*').eq('school_id', activeSchool.id).order('name'),
         sb.from('classes').select('*').eq('school_id', activeSchool.id).order('level_order'),
         sb.from('teachers').select('*').eq('school_id', activeSchool.id),
         sb.from('examinations').select('*').eq('school_id', activeSchool.id).order('created_at', { ascending: false }),
-        sb
-          .from('report_cards')
-          .select('*, student:students(*), class:classes(*), examination:examinations(*)')
-          .eq('school_id', activeSchool.id)
-          .order('average_score', { ascending: false }),
+        fetchAllRows<ReportCard>(() =>
+          sb
+            .from('report_cards')
+            .select('*, student:students(*), class:classes(*), examination:examinations(*)')
+            .eq('school_id', activeSchool.id)
+            .order('average_score', { ascending: false })
+            .order('id')
+        ),
         sb.from('class_result_submissions').select('*').eq('school_id', activeSchool.id),
       ]);
+      const failed = [sessRes, termRes, subjRes, clsRes, tchRes, examRes].find((res) => res.error);
+      if (failed?.error) throw new Error(failed.error.message);
       const exList = (examRes.data as Examination[]) || [];
       const clList = (clsRes.data as SchoolClass[]) || [];
       const sbList = (subjRes.data as Subject[]) || [];
@@ -139,17 +172,19 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
       setClasses(clList);
       setTeachers((tchRes.data as Teacher[]) || []);
       setExams(exList);
-      setReportCards((rcRes.data as ReportCard[]) || []);
+      setReportCards(rcList);
       setSubmissions(subRes.error ? [] : ((subRes.data as ClassResultSubmissionRow[]) || []));
-      if (exList.length > 0 && !scoreExamId) setScoreExamId(exList[0].id);
-      if (clList.length > 0 && !scoreClassId) setScoreClassId(clList[0].id);
-      if (sbList.length > 0 && !scoreSubjectId) setScoreSubjectId(sbList[0].id);
+      setExamId((cur) => cur || exList[0]?.id || '');
+      setReportExamFilter((cur) => cur ?? exList.find((ex) => rcList.some((rc) => rc.examination_id === ex.id))?.id ?? '');
+      setScoreExamId((cur) => cur || exList[0]?.id || '');
+      setScoreClassId((cur) => cur || clList[0]?.id || '');
+      setScoreSubjectId((cur) => cur || sbList[0]?.id || '');
     } catch (err) {
-      notify('error', 'Failed to load academics', err instanceof Error ? err.message : undefined);
+      notify('error', 'Could not load results', err instanceof Error ? err.message : undefined);
     } finally {
       setLoading(false);
     }
-  }, [activeSchool, notify, scoreClassId, scoreExamId, scoreSubjectId]);
+  }, [activeSchool, notify]);
 
   useEffect(() => {
     const valid = subjectsForClass(subjects, links, scoreClassId);
@@ -195,11 +230,7 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
     stList.forEach((st) => {
       const found = existing.find((s) => s.student_id === st.id);
       draftMap[st.id] = found
-        ? {
-            ca1: Number(found.ca1_score ?? 0),
-            ca2: Number(found.ca2_score ?? 0),
-            exam: Number(found.exam_score ?? 0),
-          }
+        ? { ...cellFromSaved(found), locked: false }
         : { ca1: null, ca2: null, exam: null };
     });
 
@@ -217,6 +248,7 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
 
     setClassStudents(stList);
     setScoreDrafts(draftMap);
+    setTooHigh({});
     setScoreDirty(restored);
     setDraftSavedAt(restored ? localEntry?.savedAt ?? Date.now() : null);
   }, [activeSchool, scoreClassId, scoreExamId, scoreSubjectId]);
@@ -226,7 +258,7 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
   }, [loadScoreSheet, tab]);
 
   const confirmDiscardScores = () =>
-    !scoreDirty || window.confirm('You have unsaved score changes. Discard them and continue?');
+    !scoreDirty || window.confirm('You have scores that are not saved. Leave them and continue?');
 
   const updateScoreCell = (
     studentId: string,
@@ -234,7 +266,16 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
     raw: string,
     max: number
   ) => {
-    const val = parseScoreInput(raw, max);
+    const over = isTooHigh(raw, max);
+    const val = over ? null : parseScoreInput(raw, max);
+    setTooHigh((prev) => {
+      const key = `${studentId}:${field}`;
+      if (!over && prev[key] === undefined) return prev;
+      const next = { ...prev };
+      if (over) next[key] = raw;
+      else delete next[key];
+      return next;
+    });
     setScoreDirty(true);
     setScoreDrafts((prev) => {
       const cur = prev[studentId] || { ca1: null, ca2: null, exam: null };
@@ -247,59 +288,16 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
     });
   };
 
-  const handleGradeKeyDown = (
-    e: React.KeyboardEvent<HTMLInputElement>,
-    rowIdx: number,
-    colIdx: number
-  ) => {
-    let nextRow = rowIdx;
-    if (e.key === 'ArrowDown' || e.key === 'Enter') {
-      e.preventDefault();
-      nextRow = Math.min(classStudents.length - 1, rowIdx + 1);
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      nextRow = Math.max(0, rowIdx - 1);
-    } else {
-      return;
-    }
-    const target = document.querySelector<HTMLInputElement>(
-      `[data-admin-grade="${nextRow}-${colIdx}"]`
-    );
-    target?.focus();
-    target?.select();
-  };
-
-  const handleMobileGradeNext = (
-    e: React.KeyboardEvent<HTMLInputElement>,
-    rowIdx: number,
-    colIdx: number
-  ) => {
-    if (e.key !== 'Enter') return;
-    e.preventDefault();
-    const nextCol = colIdx < 2 ? colIdx + 1 : 0;
-    const nextRow = colIdx < 2 ? rowIdx : rowIdx + 1;
-    const target = document.querySelector<HTMLInputElement>(
-      `[data-admin-mobile-grade="${nextRow}-${nextCol}"]`
-    );
-    if (target) {
-      target.focus();
-      target.select();
-    } else {
-      e.currentTarget.blur();
-    }
-  };
-
   const gradeSummary = useMemo(
     () => summarizeScores(classStudents.map((s) => s.id), scoreDrafts),
     [classStudents, scoreDrafts]
   );
 
-  useStickyBarOffset(tab === 'scores' && classStudents.length > 0, 88);
+  const completeCount = classStudents.filter((st) => isScoreComplete(scoreDrafts[st.id])).length;
 
-  const selectedExamLabel = exams.find((ex) => ex.id === scoreExamId)?.title || 'Select exam';
-  const selectedClassObj = classes.find((c) => c.id === scoreClassId);
-  const selectedClassLabel = selectedClassObj ? `${selectedClassObj.name} ${selectedClassObj.arm}`.trim() : 'Select class';
-  const selectedSubjectLabel = subjects.find((s) => s.id === scoreSubjectId)?.name || 'Select subject';
+  const selectedExamLabel = exams.find((ex) => ex.id === scoreExamId)?.title || 'Choose an exam';
+  const selectedClassLabel = classLabel(classes.find((c) => c.id === scoreClassId)) || 'Choose a class';
+  const selectedSubjectLabel = subjects.find((s) => s.id === scoreSubjectId)?.name || 'Choose a subject';
 
   const filteredReportCards = useMemo(() => {
     return reportCards.filter((rc) => {
@@ -316,23 +314,36 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
       const sb = requireSupabase();
       const examIds = Array.from(new Set(filteredReportCards.map((r) => r.examination_id)));
       const studentIds = Array.from(new Set(filteredReportCards.map((r) => r.student_id)));
-      const { data, error } = await sb
-        .from('student_scores')
-        .select('*, subject:subjects(name, code)')
-        .eq('school_id', activeSchool.id)
-        .in('examination_id', examIds)
-        .in('student_id', studentIds);
-      if (error) throw error;
-      const allScores = (data as StudentScore[]) || [];
+      // Ask for a few students at a time: one long list makes the web address too long.
+      const allScores: StudentScore[] = [];
+      for (let from = 0; from < studentIds.length; from += 100) {
+        const some = studentIds.slice(from, from + 100);
+        allScores.push(
+          ...(await fetchAllRows<StudentScore>(() =>
+            sb
+              .from('student_scores')
+              .select('*, subject:subjects(name, code)')
+              .eq('school_id', activeSchool.id)
+              .in('examination_id', examIds)
+              .in('student_id', some)
+              .order('id')
+          ))
+        );
+      }
+      const scoresByCard = new Map<string, StudentScore[]>();
+      allScores.forEach((sc) => {
+        const key = `${sc.examination_id}:${sc.student_id}`;
+        const list = scoresByCard.get(key);
+        if (list) list.push(sc);
+        else scoresByCard.set(key, [sc]);
+      });
       const items: BatchReportItem[] = filteredReportCards.map((card) => ({
         card,
-        scores: allScores.filter(
-          (sc) => sc.examination_id === card.examination_id && sc.student_id === card.student_id
-        ),
+        scores: scoresByCard.get(`${card.examination_id}:${card.student_id}`) || [],
       }));
       setBatchPack(items);
     } catch (err) {
-      notify('error', 'Could not prepare batch pack', err instanceof Error ? err.message : undefined);
+      notify('error', 'Could not get the report cards', err instanceof Error ? err.message : undefined);
     } finally {
       setPreparingPack(false);
     }
@@ -340,6 +351,10 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
 
   const handleSaveScores = async () => {
     if (!activeSchool || !scoreExamId || !scoreClassId || !scoreSubjectId) return;
+    if (Object.keys(tooHigh).length > 0) {
+      notify('error', 'Check the score in red', 'It is more than the highest mark allowed.');
+      return;
+    }
     setSaving(true);
     try {
       const sb = requireSupabase();
@@ -397,10 +412,10 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
       notify(
         'success',
         'Scores saved',
-        `${rowsToUpsert.length} entered score record${rowsToUpsert.length === 1 ? '' : 's'} saved (${classStudents.length - rowsToUpsert.length} left blank).`
+        `${rowsToUpsert.length} of ${classStudents.length} students have scores.`
       );
     } catch (err) {
-      notify('error', 'Score entry failed', err instanceof Error ? err.message : undefined);
+      notify('error', 'Could not save the scores', err instanceof Error ? err.message : undefined);
     } finally {
       setSaving(false);
     }
@@ -418,47 +433,60 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
     return map;
   }, [submissions]);
 
-  const openPublishModal = async (ex: Examination) => {
-    setPublishExam(ex);
-    setPublishUnassignedWithScores(new Set());
-    if (!activeSchool) return;
-    setPublishAuditLoading(true);
-    try {
-      const sb = requireSupabase();
-      const unassignedIds = classes.filter((c) => !c.class_teacher_id).map((c) => c.id);
-      if (unassignedIds.length > 0) {
+  const exam = exams.find((ex) => ex.id === examId) || exams[0] || null;
+  const chosenExamId = exam?.id || '';
+
+  // A class with no form teacher is published by the office, as soon as it has scores.
+  useEffect(() => {
+    const noTeacher = classes.filter((c) => !c.class_teacher_id).map((c) => c.id);
+    if (!activeSchool || !chosenExamId || noTeacher.length === 0) {
+      setScoredWithoutTeacher(new Set());
+      return;
+    }
+    let current = true;
+    const sb = requireSupabase();
+    void Promise.all(
+      noTeacher.map(async (classId) => {
         const { data } = await sb
           .from('student_scores')
           .select('class_id')
           .eq('school_id', activeSchool.id)
-          .eq('examination_id', ex.id)
-          .in('class_id', unassignedIds);
-        const set = new Set<string>();
-        ((data || []) as Array<{ class_id: string }>).forEach((r) => set.add(r.class_id));
-        setPublishUnassignedWithScores(set);
-      }
-    } catch {
-      // Non-blocking
-    } finally {
-      setPublishAuditLoading(false);
-    }
+          .eq('examination_id', chosenExamId)
+          .eq('class_id', classId)
+          .limit(1);
+        return data?.length ? classId : null;
+      })
+    ).then(
+      (found) => current && setScoredWithoutTeacher(new Set(found.filter((c): c is string => c !== null))),
+      () => undefined
+    );
+    return () => {
+      current = false;
+    };
+  }, [activeSchool, chosenExamId, classes]);
+
+  const classState = (cls: SchoolClass): 'published' | 'ready' | 'waiting' => {
+    const status = submissionByExamClass.get(`${chosenExamId}:${cls.id}`)?.status;
+    if (status === 'published') return 'published';
+    if (status === 'submitted') return 'ready';
+    return !cls.class_teacher_id && scoredWithoutTeacher.has(cls.id) ? 'ready' : 'waiting';
   };
 
   const handlePublishResults = async () => {
-    if (!activeSchool || !publishExam) return;
+    if (!activeSchool || !exam) return;
     setSaving(true);
     try {
       const sb = requireSupabase();
       const { data, error } = await sb.rpc('publish_examination_results', {
         p_school_id: activeSchool.id,
-        p_examination_id: publishExam.id,
+        p_examination_id: exam.id,
       });
       if (error) throw error;
-      notify('success', 'Submitted results published', `${data ?? 0} report cards published & parents notified.`);
-      setPublishExam(null);
+      notify('success', 'Results published', `Parents can now see ${data ?? 0} report card${data === 1 ? '' : 's'}.`);
+      setPublishOpen(false);
       await loadBase();
     } catch (err) {
-      notify('error', 'Publishing failed', err instanceof Error ? err.message : undefined);
+      notify('error', 'Could not publish the results', err instanceof Error ? err.message : undefined);
     } finally {
       setSaving(false);
     }
@@ -477,12 +505,13 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
       if (error) throw error;
       notify(
         'success',
-        `${cls.name} ${cls.arm} published`,
-        `${data ?? 0} report cards published & parents notified.`
+        `${classLabel(cls)} published`,
+        `Parents can now see ${data ?? 0} report card${data === 1 ? '' : 's'}.`
       );
+      setPublishClass(null);
       await loadBase();
     } catch (err) {
-      notify('error', 'Could not publish class', err instanceof Error ? err.message : undefined);
+      notify('error', 'Could not publish this class', err instanceof Error ? err.message : undefined);
     } finally {
       setPublishingClassId(null);
     }
@@ -499,10 +528,10 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
         p_class_id: cls.id,
       });
       if (error) throw error;
-      notify('success', `${cls.name} ${cls.arm} compiled`, 'Draft results updated. You can review or publish now.');
-      await loadBase();
+      notify('success', `${classLabel(cls)} results are ready`, 'Check them, then publish.');
+      await Promise.all([loadBase(), openClassReview(ex, cls, true)]);
     } catch (err) {
-      notify('error', 'Could not compile class', err instanceof Error ? err.message : undefined);
+      notify('error', 'Could not work out the results', err instanceof Error ? err.message : undefined);
     } finally {
       setPublishingClassId(null);
     }
@@ -524,25 +553,27 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
       notify(
         'success',
         'Sent back to form teacher',
-        `${sendBackTarget.cls.name} ${sendBackTarget.cls.arm} can now edit and resubmit.`
+        `They can now change ${classLabel(sendBackTarget.cls)} and send it again.`
       );
       setSendBackTarget(null);
       setSendBackNote('');
       await loadBase();
     } catch (err) {
-      notify('error', 'Could not send back results', err instanceof Error ? err.message : undefined);
+      notify('error', 'Could not send it back', err instanceof Error ? err.message : undefined);
     } finally {
       setSaving(false);
     }
   };
 
-  const openClassReview = async (ex: Examination, cls: SchoolClass) => {
+  const openClassReview = async (ex: Examination, cls: SchoolClass, refresh = false) => {
     if (!activeSchool) return;
-    setReviewLoading(true);
-    setReviewContext({ exam: ex, cls, students: [], subjects: [], scores: [], reportCards: [] });
+    if (!refresh) {
+      setReviewLoading(true);
+      setReviewContext({ exam: ex, cls, students: [], subjects: [], scores: [], reportCards: [] });
+    }
     try {
       const sb = requireSupabase();
-      const [stuRes, scoreRes, rcRes] = await Promise.all([
+      const [stuRes, scoreRows, rcRes] = await Promise.all([
         sb
           .from('students')
           .select('*')
@@ -550,12 +581,15 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
           .eq('current_class_id', cls.id)
           .eq('status', 'active')
           .order('last_name'),
-        sb
-          .from('student_scores')
-          .select('*')
-          .eq('school_id', activeSchool.id)
-          .eq('examination_id', ex.id)
-          .eq('class_id', cls.id),
+        fetchAllRows<StudentScore>(() =>
+          sb
+            .from('student_scores')
+            .select('*')
+            .eq('school_id', activeSchool.id)
+            .eq('examination_id', ex.id)
+            .eq('class_id', cls.id)
+            .order('id')
+        ),
         sb
           .from('report_cards')
           .select('*, student:students(*), class:classes(*), examination:examinations(*)')
@@ -564,7 +598,8 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
           .eq('class_id', cls.id)
           .order('average_score', { ascending: false }),
       ]);
-      const scoreRows = (scoreRes.data as StudentScore[]) || [];
+      if (stuRes.error) throw new Error(stuRes.error.message);
+      if (rcRes.error) throw new Error(rcRes.error.message);
       const classSubjects = subjectsForClass(subjects, links, cls.id);
       const subjMap = new Map(classSubjects.map((s) => [s.id, s]));
       const allSubjById = new Map(subjects.map((s) => [s.id, s]));
@@ -581,7 +616,7 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
         reportCards: (rcRes.data as ReportCard[]) || [],
       });
     } catch (err) {
-      notify('error', 'Could not load class results', err instanceof Error ? err.message : undefined);
+      notify('error', 'Could not load this class', err instanceof Error ? err.message : undefined);
       setReviewContext(null);
     } finally {
       setReviewLoading(false);
@@ -591,7 +626,7 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
   const handleCreateExam = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeSchool || !currentAcademicSession || !currentTerm) {
-      notify('error', 'Session & Term required', 'Ensure an active session and term are set.');
+      notify('error', 'Set the current term first', 'Open Terms and add a session, or make one of the terms current.');
       return;
     }
     setSaving(true);
@@ -606,11 +641,13 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
         status: 'ongoing',
       });
       if (error) throw error;
-      notify('success', 'Examination created', examTitle.trim());
+      notify('success', 'Exam added', examTitle.trim());
       setExamModal(false);
+      setExamTitle('');
+      setExamId('');
       await loadBase();
     } catch (err) {
-      notify('error', 'Could not create exam', err instanceof Error ? err.message : undefined);
+      notify('error', 'Could not add the exam', err instanceof Error ? err.message : undefined);
     } finally {
       setSaving(false);
     }
@@ -635,7 +672,7 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
       setSubjCode('');
       await loadBase();
     } catch (err) {
-      notify('error', 'Could not add subject', err instanceof Error ? err.message : undefined);
+      notify('error', 'Could not add the subject', err instanceof Error ? err.message : undefined);
     } finally {
       setSaving(false);
     }
@@ -654,12 +691,12 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
         p_end_date: sessEnd,
       });
       if (error) throw new Error(error.message);
-      notify('success', 'Academic session created', `${sessName} with 3 Nigerian terms provisioned.`);
+      notify('success', 'Session added', `${sessName.trim()} with its three terms.`);
       setSessionModal(false);
       await loadBase();
       await refreshWorkspace();
     } catch (err) {
-      notify('error', 'Session creation failed', err instanceof Error ? err.message : undefined);
+      notify('error', 'Could not add the session', err instanceof Error ? err.message : undefined);
     } finally {
       setSaving(false);
     }
@@ -671,7 +708,8 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
       const sb = requireSupabase();
       const { error } = await sb.rpc('set_current_term', { p_term_id: term.id });
       if (error) throw new Error(error.message);
-      notify('success', 'Active term updated', term.name);
+      notify('success', 'Current term changed', term.name);
+      setTermToSet(null);
       await loadBase();
       await refreshWorkspace();
     } catch (err) {
@@ -702,16 +740,6 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
     }
   };
 
-  const openReportModal = async (rc: ReportCard) => {
-    const sb = requireSupabase();
-    const { data } = await sb
-      .from('student_scores')
-      .select('*, subject:subjects(name, code)')
-      .eq('examination_id', rc.examination_id)
-      .eq('student_id', rc.student_id);
-    setViewReport({ card: rc, scores: (data as StudentScore[]) || [] });
-  };
-
   const openRemarksWithReport = async (rc: ReportCard, localScores?: StudentScore[]) => {
     setEditingRemarksCard(rc);
     setClassTeacherRemarkInput(rc.class_teacher_remark || '');
@@ -733,859 +761,265 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
       if (error) throw error;
       setEditingRemarksScores((data as StudentScore[]) || []);
     } catch (err) {
-      notify('error', 'Could not load subject scores', err instanceof Error ? err.message : undefined);
+      notify('error', 'Could not load the scores', err instanceof Error ? err.message : undefined);
     } finally {
       setEditingRemarksLoading(false);
     }
   };
 
-  return (
-    <div>
-      <PageHeader
-        title="Academic Management"
-        subtitle="Subject teachers enter scores, form teachers review and submit each class, then you publish results to parents."
-        helpId="admin-publish-results"
-        actions={
-          <>
-            <button
-              type="button"
-              onClick={() => setSubjectModal(true)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Add Subject</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setExamModal(true)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white hover:bg-blue-700"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Create Examination</span>
-            </button>
-          </>
-        }
-      />
+  const handleSaveRemarks = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRemarksCard) return;
+    setSaving(true);
+    try {
+      const sb = requireSupabase();
+      const remarks = {
+        class_teacher_remark: classTeacherRemarkInput.trim() || null,
+        principal_remark: principalRemarkInput.trim() || null,
+      };
+      const { error } = await sb.from('report_cards').update(remarks).eq('id', editingRemarksCard.id);
+      if (error) throw new Error(error.message);
+      const change = (row: ReportCard) => (row.id === editingRemarksCard.id ? { ...row, ...remarks } : row);
+      setReportCards((prev) => prev.map(change));
+      setReviewContext((prev) => (prev ? { ...prev, reportCards: prev.reportCards.map(change) } : prev));
+      notify('success', 'Comments saved');
+      setEditingRemarksCard(null);
+    } catch (err) {
+      notify('error', 'Could not save the comments', err instanceof Error ? err.message : undefined);
+    } finally {
+      setSaving(false);
+    }
+  };
 
-      <div className="mb-5 flex flex-wrap gap-1 rounded-lg bg-slate-200/60 p-1 w-fit">
-        {[
-          { id: 'exams', label: 'Examinations' },
-          { id: 'scores', label: 'Enter Scores' },
-          { id: 'reports', label: 'Results & Report Cards' },
-          { id: 'subjects', label: 'Subjects' },
-          { id: 'sessions', label: 'Sessions & Terms' },
-        ].map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id as typeof tab)}
-            className={`rounded-md px-3 py-2 text-xs font-semibold ${
-              tab === t.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
+  /** One student's report card, from the scores already on the class page. */
+  const openFromReview = (rc: ReportCard) => {
+    if (!reviewContext) return;
+    const bySubject = new Map(reviewContext.subjects.map((sub) => [sub.id, sub]));
+    const localScores = reviewContext.scores
+      .filter((sc) => sc.student_id === rc.student_id)
+      .map((sc) => (sc.subject ? sc : { ...sc, subject: bySubject.get(sc.subject_id) }));
+    void openRemarksWithReport(
+      {
+        ...rc,
+        class: rc.class || reviewContext.cls,
+        examination: rc.examination || reviewContext.exam,
+        total_students_in_class: rc.total_students_in_class || reviewContext.students.length,
+      },
+      localScores
+    );
+  };
+
+  const groups = {
+    ready: classes.filter((c) => classState(c) === 'ready'),
+    waiting: classes.filter((c) => classState(c) === 'waiting'),
+    published: classes.filter((c) => classState(c) === 'published'),
+  };
+  const teacherName = (cls: SchoolClass) => {
+    const t = cls.class_teacher_id ? teacherById.get(cls.class_teacher_id) : null;
+    return t ? `${t.first_name} ${t.last_name}` : '';
+  };
+  const countClasses = (n: number) => `${n} class${n === 1 ? '' : 'es'}`;
+  const termName = (ex: Examination) => terms.find((t) => t.id === ex.term_id)?.name || '';
+  const termExams = examsForTerm(exams, currentTerm?.id);
+
+  const addExam = (look: string) => (
+    <button type="button" onClick={() => setExamModal(true)} className={look}>
+      <Plus className="h-5 w-5" />
+      Add an exam
+    </button>
+  );
+  const publishButton = (
+    <button type="button" onClick={() => setPublishOpen(true)} className={btnMain}>
+      <Send className="h-5 w-5" />
+      Publish {countClasses(groups.ready.length)}
+    </button>
+  );
+  const saveScores = (
+    <button
+      type="button"
+      disabled={saving || !scoreDirty}
+      onClick={() => (gradeSummary.missingCount > 0 ? setSaveScoresConfirmOpen(true) : void handleSaveScores())}
+      className={btnMain}
+    >
+      {saving ? 'Saving' : scoreDirty || gradeSummary.enteredCount === 0 ? 'Save scores' : 'Scores saved'}
+    </button>
+  );
+  const printAll = (
+    <button type="button" disabled={preparingPack || filteredReportCards.length === 0} onClick={() => void handleBatchPrintPack()} className={btnMain}>
+      <Printer className="h-5 w-5" />
+      {preparingPack ? 'Getting them ready' : `Print ${filteredReportCards.length} report card${filteredReportCards.length === 1 ? '' : 's'}`}
+    </button>
+  );
+  const addSubject = (
+    <button type="button" onClick={() => setSubjectModal(true)} className={btnMain}>
+      <Plus className="h-5 w-5" />
+      Add a subject
+    </button>
+  );
+  const addSession = (
+    <button type="button" onClick={() => setSessionModal(true)} className={btnMain}>
+      <Plus className="h-5 w-5" />
+      Add a session
+    </button>
+  );
+  const mainAction = loading
+    ? null
+    : tab === 'exams'
+    ? groups.ready.length > 0
+      ? publishButton
+      : addExam(btnMain)
+    : tab === 'scores'
+    ? classStudents.length > 0
+      ? saveScores
+      : null
+    : tab === 'reports'
+    ? reportCards.length > 0
+      ? printAll
+      : null
+    : tab === 'subjects'
+    ? addSubject
+    : addSession;
+
+  const examBand = exam && classes.length > 0 && (
+    <>
+      <p className="mb-3 mt-5 lg:mt-0">
+        <span className="font-display text-[28px] font-bold leading-none">{groups.published.length}</span> of {countClasses(classes.length)} published
+      </p>
+      <Meter onBand label="Classes published" value={groups.published.length} max={classes.length} />
+      <p className="mt-2.5 text-sm text-white/80">
+        {groups.ready.length} ready to publish, {groups.waiting.length} still waiting
+      </p>
+    </>
+  );
+  const scoreBand = classStudents.length > 0 && (
+    <>
+      <div className="mb-3 mt-5 flex items-baseline justify-between gap-3 lg:mt-0">
+        <p>
+          <span className="font-display text-[28px] font-bold leading-none">{completeCount}</span> of {classStudents.length} students complete
+        </p>
+        {scoreDirty && (
+          <p className="text-right text-sm text-white/80">
+            {draftSavedAt ? `Kept on this device, ${formatDraftSavedTime(draftSavedAt)}` : 'Not saved yet'}
+          </p>
+        )}
       </div>
+      <Meter onBand label="Students with all their scores" value={completeCount} max={classStudents.length} />
+    </>
+  );
+  const band = loading ? null : tab === 'exams' ? examBand : tab === 'scores' ? scoreBand : null;
+  const changeTab = (next: ResultsTab) => {
+    if (tab === 'scores' && next !== 'scores' && !confirmDiscardScores()) return;
+    setTab(next);
+  };
 
-      {loading ? (
-        <SkeletonRows rows={5} cols={4} />
-      ) : tab === 'exams' ? (
-        exams.length === 0 ? (
-          <EmptyState
-            icon={Award}
-            title="No examinations scheduled"
-            description="Create a terminal examination to begin recording CA1, CA2, and Exam scores."
-            action={
-              <button
-                type="button"
-                onClick={() => setExamModal(true)}
-                className="min-h-[42px] rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white"
-              >
-                Create Examination
-              </button>
-            }
-          />
-        ) : (
-          <div className="space-y-6">
-            {exams.map((ex) => {
-              const submittedCount = classes.filter(
-                (c) => submissionByExamClass.get(`${ex.id}:${c.id}`)?.status === 'submitted'
-              ).length;
-              const publishedCount = classes.filter(
-                (c) => submissionByExamClass.get(`${ex.id}:${c.id}`)?.status === 'published'
-              ).length;
+  const classRows = (title: string, list: SchoolClass[], state: 'ready' | 'waiting' | 'published') =>
+    list.length > 0 &&
+    exam && (
+      <section>
+        <h2 className="mb-1 text-lg font-bold">{title}</h2>
+        <List columns>
+          {list.map((cls) => {
+            const teacher = teacherName(cls);
+            const sent = submissionByExamClass.get(`${exam.id}:${cls.id}`)?.submitted_at;
+            const sentOn = sent ? new Date(sent).toLocaleDateString('en-NG', { day: 'numeric', month: 'long' }) : '';
+            return (
+              <ListRow
+                key={cls.id}
+                icon={state === 'published' ? CheckCircle2 : state === 'ready' ? Send : Clock}
+                highlight={state === 'ready'}
+                title={classLabel(cls)}
+                detail={
+                  state === 'ready'
+                    ? teacher
+                      ? `Sent by ${teacher}${sentOn ? `, ${sentOn}` : ''}`
+                      : 'No form teacher, so you publish it'
+                    : state === 'waiting'
+                    ? teacher
+                      ? `Waiting for ${teacher}`
+                      : 'No scores and no form teacher yet'
+                    : teacher || 'No form teacher'
+                }
+                onClick={() => void openClassReview(exam, cls)}
+              />
+            );
+          })}
+        </List>
+      </section>
+    );
 
-              return (
-                <div key={ex.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 p-5">
-                    <div>
-                      <h3 className="text-base font-bold text-slate-900">{ex.title}</h3>
-                      <p className="mt-1 text-xs text-slate-500">
-                        Status: {ex.status} · {publishedCount}/{classes.length} published
-                        {submittedCount > 0 ? ` · ${submittedCount} ready to publish` : ''}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <StatusText
-                        tone={ex.results_published ? 'success' : submittedCount > 0 ? 'info' : 'warning'}
-                        label={
-                          ex.results_published
-                            ? 'Published'
-                            : submittedCount > 0
-                            ? `${submittedCount} Submitted`
-                            : 'Waiting for teachers'
-                        }
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setScoreExamId(ex.id);
-                          setTab('scores');
-                        }}
-                        className="min-h-[38px] rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                      >
-                        Enter Scores
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void openPublishModal(ex)}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700"
-                      >
-                        <Send className="h-3.5 w-3.5" />
-                        <span>Publish Results</span>
-                      </button>
-                    </div>
-                  </div>
+  const reviewState = reviewContext ? classState(reviewContext.cls) : 'waiting';
+  const reviewBusy = Boolean(publishingClassId);
+  const publishThisClass = reviewContext && reviewState === 'ready' && (
+    <button type="button" disabled={reviewBusy} onClick={() => setPublishClass({ exam: reviewContext.exam, cls: reviewContext.cls })} className={btnMain}>
+      <Send className="h-5 w-5" />
+      Publish this class
+    </button>
+  );
 
-                  {/* Class submissions panel */}
-                  <div className="bg-slate-50/50 px-5 py-3">
-                    <p className="mb-2.5 text-xs font-semibold text-slate-700">Class submissions</p>
-                    <ResponsiveTable
-                      rows={classes}
-                      rowKey={(c) => `${ex.id}:${c.id}`}
-                      empty={<p className="py-4 text-center text-xs text-slate-500">No classes created yet.</p>}
-                      columns={[
-                        {
-                          key: 'class',
-                          header: 'Class',
-                          mobileRole: 'primary',
-                          render: (cls) => (
-                            <div>
-                              <p className="text-xs font-semibold text-slate-900">
-                                {cls.name} {cls.arm}
-                              </p>
-                              {!cls.class_teacher_id && (
-                                <button
-                                  type="button"
-                                  onClick={() => onNavigate?.('classes')}
-                                  className="mt-0.5 text-[11px] font-medium text-brand hover:underline"
-                                >
-                                  Assign a form teacher
-                                </button>
-                              )}
-                            </div>
-                          ),
-                        },
-                        {
-                          key: 'teacher',
-                          header: 'Form Teacher',
-                          mobileRole: 'secondary',
-                          render: (cls) => {
-                            const tch = cls.class_teacher_id ? teacherById.get(cls.class_teacher_id) : null;
-                            return (
-                              <span className={`text-xs ${tch ? 'text-slate-700' : 'text-amber-700'}`}>
-                                {tch ? `${tch.first_name} ${tch.last_name}` : 'None assigned'}
-                              </span>
-                            );
-                          },
-                        },
-                        {
-                          key: 'status',
-                          header: 'Status',
-                          mobileRole: 'meta',
-                          render: (cls) => {
-                            const sub = submissionByExamClass.get(`${ex.id}:${cls.id}`);
-                            if (sub?.status === 'published') {
-                              return <StatusText tone="success" label="Published" />;
-                            }
-                            if (sub?.status === 'submitted') {
-                              return <StatusText tone="info" label="Submitted" />;
-                            }
-                            return (
-                              <StatusText
-                                tone="warning"
-                                label={cls.class_teacher_id ? 'Waiting for teacher' : 'Ready (admin direct)'}
-                              />
-                            );
-                          },
-                        },
-                        {
-                          key: 'submitted_at',
-                          header: 'Submitted At',
-                          mobileRole: 'detail',
-                          render: (cls) => {
-                            const sub = submissionByExamClass.get(`${ex.id}:${cls.id}`);
-                            return (
-                              <span className="text-xs text-slate-600 tabular-nums">
-                                {sub?.submitted_at ? formatDateTime(sub.submitted_at) : '—'}
-                              </span>
-                            );
-                          },
-                        },
-                        {
-                          key: 'remarks',
-                          header: 'Remarks',
-                          mobileRole: 'detail',
-                          render: (cls) => {
-                            const cards = reportCards.filter(
-                              (rc) => rc.examination_id === ex.id && rc.class_id === cls.id
-                            );
-                            const done = cards.filter(
-                              (rc) => (rc.class_teacher_remark || '').trim().length > 0
-                            ).length;
-                            return (
-                              <span className="text-xs font-medium text-slate-700 tabular-nums">
-                                {done}/{cards.length}
-                              </span>
-                            );
-                          },
-                        },
-                        {
-                          key: 'actions',
-                          header: 'Actions',
-                          align: 'right',
-                          mobileRole: 'actions',
-                          render: (cls) => {
-                            const sub = submissionByExamClass.get(`${ex.id}:${cls.id}`);
-                            const isNoFormTeacher = !cls.class_teacher_id;
-                            const isSubmitted = sub?.status === 'submitted';
-                            const isPublished = sub?.status === 'published';
-                            const busy = publishingClassId === `${ex.id}:${cls.id}`;
-
-                            return (
-                              <div className="flex flex-wrap items-center justify-end gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => void openClassReview(ex, cls)}
-                                  className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                                >
-                                  <Eye className="h-3.5 w-3.5" />
-                                  <span>Review</span>
-                                </button>
-
-                                {isNoFormTeacher && !isPublished && (
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => void handleCompileUnassignedClass(ex, cls)}
-                                    className="min-h-[38px] rounded-lg border border-brand/30 bg-blue-50 px-2.5 text-xs font-semibold text-brand hover:bg-blue-100 disabled:opacity-50"
-                                  >
-                                    {busy ? '...' : 'Compile'}
-                                  </button>
-                                )}
-
-                                {(isSubmitted || (isNoFormTeacher && !isPublished)) && (
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => void handlePublishSingleClass(ex, cls)}
-                                    className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                                  >
-                                    <Send className="h-3 w-3" />
-                                    <span>{busy ? 'Publishing...' : 'Publish class'}</span>
-                                  </button>
-                                )}
-
-                                {isSubmitted && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSendBackNote('');
-                                      setSendBackTarget({ exam: ex, cls });
-                                    }}
-                                    className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
-                                  >
-                                    <RotateCcw className="h-3 w-3" />
-                                    <span>Send back</span>
-                                  </button>
-                                )}
-                              </div>
-                            );
-                          },
-                        },
-                      ]}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )
-      ) : tab === 'scores' ? (
-        <div className="space-y-3">
-          {/* Summary row opening bottom sheet */}
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-3.5">
-            <button
-              type="button"
-              onClick={() => setScorePickerOpen(true)}
-              className="flex min-h-[44px] min-w-0 flex-1 flex-col justify-center rounded-lg px-1 text-left hover:bg-slate-50"
-            >
-              <span className="truncate text-sm font-bold text-slate-900">
-                {selectedClassLabel} · {selectedSubjectLabel}
-              </span>
-              <span className="truncate text-xs text-slate-600">{selectedExamLabel}</span>
-            </button>
-            <div className="flex shrink-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setScorePickerOpen(true)}
-                className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-              >
-                Change
-              </button>
-              <button
-                type="button"
-                disabled={saving || classStudents.length === 0}
-                onClick={() => setSaveScoresConfirmOpen(true)}
-                className="hidden min-h-[44px] items-center gap-1.5 rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50 lg:inline-flex"
-              >
-                <Save className="h-4 w-4" />
-                <span>{saving ? 'Saving...' : 'Save Scores'}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Sticky Summary Bar */}
-          <div className="sticky top-[56px] z-20 -mx-3.5 border-y border-slate-200/80 bg-slate-50/95 px-3.5 py-2 text-xs text-slate-700 backdrop-blur sm:top-[64px] sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
-            <div className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span>
-                  Entered <strong className="text-slate-900">{gradeSummary.enteredCount} of {gradeSummary.totalStudents}</strong>
-                </span>
-                <span>
-                  Avg <strong className="text-slate-900">{gradeSummary.enteredCount > 0 ? `${gradeSummary.avg.toFixed(1)}%` : '—'}</strong>
-                </span>
-                <span>
-                  Pass <strong className="text-emerald-700">{gradeSummary.enteredCount > 0 ? `${gradeSummary.passRate}%` : '—'}</strong>
-                </span>
-              </div>
-              {draftSavedAt && (
-                <span className="text-[11px] font-medium text-amber-800">
-                  Draft saved on this device · {formatDraftSavedTime(draftSavedAt)}
-                </span>
-              )}
-            </div>
-          </div>
-
-          {classStudents.length === 0 ? (
-            <EmptyState
-              icon={Award}
-              title="No students in this class"
-              description="Tap Change above to pick another class or subject."
-            />
-          ) : (
-            <>
-              {/* Mobile Student Cards (< 768px) */}
-              <div className="space-y-2.5 md:hidden">
-                {classStudents.map((st, rowIdx) => {
-                  const d = scoreDrafts[st.id] || { ca1: null, ca2: null, exam: null };
-                  const total = cellTotal(d);
-                  const { grade } = total !== null ? calculateGrade(total, settings?.grading_scale) : { grade: '—' };
-                  return (
-                    <div key={st.id} className="rounded-xl border border-slate-200 bg-white p-3.5">
-                      <div className="mb-3 flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-slate-900">
-                            {st.first_name} {st.last_name}
-                          </p>
-                          <p className="font-mono text-[11px] text-slate-500">{st.admission_number}</p>
-                        </div>
-                        <div className="shrink-0 text-right tabular-nums">
-                          <p className="text-base font-bold text-slate-900">{total !== null ? total : '—'}</p>
-                          <p className="text-[11px] font-semibold text-brand">{grade}</p>
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-3 gap-2">
-                        {[
-                          { field: 'ca1' as const, label: 'CA1 (20)', max: 20, colIdx: 0, val: d.ca1 },
-                          { field: 'ca2' as const, label: 'CA2 (20)', max: 20, colIdx: 1, val: d.ca2 },
-                          { field: 'exam' as const, label: 'Exam (60)', max: 60, colIdx: 2, val: d.exam },
-                        ].map((inp) => (
-                          <label key={inp.field} className="block">
-                            <span className="mb-1 block text-[11px] font-semibold text-slate-600">{inp.label}</span>
-                            <input
-                              type="number"
-                              inputMode="decimal"
-                              enterKeyHint={rowIdx === classStudents.length - 1 && inp.colIdx === 2 ? 'done' : 'next'}
-                              min={0}
-                              max={inp.max}
-                              step="any"
-                              placeholder="—"
-                              data-admin-mobile-grade={`${rowIdx}-${inp.colIdx}`}
-                              value={formatScoreInput(inp.val)}
-                              onFocus={(e) => e.currentTarget.select()}
-                              onKeyDown={(e) => handleMobileGradeNext(e, rowIdx, inp.colIdx)}
-                              onChange={(e) => updateScoreCell(st.id, inp.field, e.target.value, inp.max)}
-                              className={`min-h-[44px] w-full rounded-lg border px-2.5 text-center text-sm font-semibold tabular-nums focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 ${
-                                inp.val === null ? 'border-amber-300/80 bg-amber-50/40 placeholder:text-slate-400' : 'border-slate-200 bg-white'
-                              }`}
-                            />
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Desktop Keyboard-Fast Table (>= 768px) */}
-              <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white md:block">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-sm">
-                    <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                      <tr>
-                        <th className="px-4 py-3">Student</th>
-                        <th className="px-4 py-3">CA 1 (20)</th>
-                        <th className="px-4 py-3">CA 2 (20)</th>
-                        <th className="px-4 py-3">Exam (60)</th>
-                        <th className="px-4 py-3 text-right">Total (100)</th>
-                        <th className="px-4 py-3">Grade</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {classStudents.map((st, rowIdx) => {
-                        const d = scoreDrafts[st.id] || { ca1: null, ca2: null, exam: null };
-                        const total = cellTotal(d);
-                        const { grade } = total !== null ? calculateGrade(total, settings?.grading_scale) : { grade: '—' };
-                        return (
-                          <tr key={st.id} className="focus-within:bg-blue-50/40">
-                            <td className="px-4 py-3 font-medium text-slate-900">
-                              {st.first_name} {st.last_name}
-                            </td>
-                            <td className="px-4 py-2">
-                              <input
-                                type="number"
-                                inputMode="decimal"
-                                min={0}
-                                max={20}
-                                step="any"
-                                placeholder="—"
-                                data-admin-grade={`${rowIdx}-0`}
-                                value={formatScoreInput(d.ca1)}
-                                onFocus={(e) => e.currentTarget.select()}
-                                onKeyDown={(e) => handleGradeKeyDown(e, rowIdx, 0)}
-                                onChange={(e) => updateScoreCell(st.id, 'ca1', e.target.value, 20)}
-                                className={`w-20 rounded-lg border px-2.5 py-2 text-xs font-medium tabular-nums focus:border-brand focus:outline-none ${
-                                  d.ca1 === null ? 'border-amber-300/80 bg-amber-50/40 placeholder:text-slate-400' : 'border-slate-200 bg-white'
-                                }`}
-                              />
-                            </td>
-                            <td className="px-4 py-2">
-                              <input
-                                type="number"
-                                inputMode="decimal"
-                                min={0}
-                                max={20}
-                                step="any"
-                                placeholder="—"
-                                data-admin-grade={`${rowIdx}-1`}
-                                value={formatScoreInput(d.ca2)}
-                                onFocus={(e) => e.currentTarget.select()}
-                                onKeyDown={(e) => handleGradeKeyDown(e, rowIdx, 1)}
-                                onChange={(e) => updateScoreCell(st.id, 'ca2', e.target.value, 20)}
-                                className={`w-20 rounded-lg border px-2.5 py-2 text-xs font-medium tabular-nums focus:border-brand focus:outline-none ${
-                                  d.ca2 === null ? 'border-amber-300/80 bg-amber-50/40 placeholder:text-slate-400' : 'border-slate-200 bg-white'
-                                }`}
-                              />
-                            </td>
-                            <td className="px-4 py-2">
-                              <input
-                                type="number"
-                                inputMode="decimal"
-                                min={0}
-                                max={60}
-                                step="any"
-                                placeholder="—"
-                                data-admin-grade={`${rowIdx}-2`}
-                                value={formatScoreInput(d.exam)}
-                                onFocus={(e) => e.currentTarget.select()}
-                                onKeyDown={(e) => handleGradeKeyDown(e, rowIdx, 2)}
-                                onChange={(e) => updateScoreCell(st.id, 'exam', e.target.value, 60)}
-                                className={`w-20 rounded-lg border px-2.5 py-2 text-xs font-medium tabular-nums focus:border-brand focus:outline-none ${
-                                  d.exam === null ? 'border-amber-300/80 bg-amber-50/40 placeholder:text-slate-400' : 'border-slate-200 bg-white'
-                                }`}
-                              />
-                            </td>
-                            <td className="px-4 py-3 text-right font-bold text-slate-900 tabular-nums">
-                              {total !== null ? total : <span className="font-normal text-slate-400">—</span>}
-                            </td>
-                            <td className="px-4 py-3 text-xs font-bold text-brand">{grade}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {/* Sticky Bottom Save Bar on Mobile/Tablet */}
-              <div className="h-24 lg:hidden" aria-hidden="true" />
-              <div className="no-print fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom))] z-30 border-t border-slate-200 bg-white/95 px-3 py-2.5 shadow-[0_-4px_16px_rgba(15,23,42,0.08)] backdrop-blur lg:hidden">
-                <div className="mx-auto flex max-w-xl items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => setSaveScoresConfirmOpen(true)}
-                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
-                  >
-                    <Save className="h-4 w-4" />
-                    <span>{saving ? 'Saving...' : 'Save Subject Scores'}</span>
-                  </button>
-                </div>
-              </div>
-            </>
-          )}
-
-          <Modal
-            open={scorePickerOpen}
-            onClose={() => setScorePickerOpen(false)}
-            title="Select exam, class & subject"
-            size="sm"
-          >
-            <div className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">Examination / Term</label>
-                <select
-                  value={scoreExamId}
-                  onChange={(e) => {
-                    if (confirmDiscardScores()) setScoreExamId(e.target.value);
-                  }}
-                  className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
-                >
-                  {examsForTerm(exams, currentTerm?.id).map((ex) => (
-                    <option key={ex.id} value={ex.id}>{ex.title}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">Class</label>
-                <select
-                  value={scoreClassId}
-                  onChange={(e) => {
-                    if (confirmDiscardScores()) setScoreClassId(e.target.value);
-                  }}
-                  className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
-                >
-                  {classes.map((c) => (
-                    <option key={c.id} value={c.id}>{c.name} {c.arm}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">Subject</label>
-                <select
-                  value={scoreSubjectId}
-                  onChange={(e) => {
-                    if (confirmDiscardScores()) setScoreSubjectId(e.target.value);
-                  }}
-                  className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
-                >
-                  {subjectsForClass(subjects, links, scoreClassId).map((s) => (
-                    <option key={s.id} value={s.id}>{s.name}</option>
-                  ))}
-                </select>
-              </div>
-              <button
-                type="button"
-                onClick={() => setScorePickerOpen(false)}
-                className="flex min-h-[44px] w-full items-center justify-center rounded-xl bg-brand text-sm font-semibold text-white hover:bg-brand-hover"
-              >
-                Done
-              </button>
-            </div>
-          </Modal>
-
-          <ConfirmDialog
-            open={saveScoresConfirmOpen}
-            onClose={() => setSaveScoresConfirmOpen(false)}
-            onConfirm={handleSaveScores}
-            loading={saving}
-            title="Save subject scores?"
-            message={
-              gradeSummary.missingCount > 0
-                ? `${gradeSummary.enteredCount} of ${gradeSummary.totalStudents} students have scores entered. ${gradeSummary.missingCount} score${gradeSummary.missingCount === 1 ? ' is' : 's are'} still blank. Save now?`
-                : `All ${gradeSummary.totalStudents} students have scores entered for ${selectedSubjectLabel} (${selectedClassLabel}). Save now?`
-            }
-            confirmLabel={gradeSummary.missingCount > 0 ? 'Save Anyway' : 'Save Scores'}
-          />
-        </div>
-      ) : tab === 'reports' ? (
-        reportCards.length === 0 ? (
-          <EmptyState
-            icon={FileText}
-            title="No report cards generated yet"
-            description="Publish an examination from the Examinations tab to compute grades, rankings, and report cards."
-          />
-        ) : (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
-              <div className="flex flex-wrap gap-2.5">
-                <select
-                  value={reportExamFilter}
-                  onChange={(e) => setReportExamFilter(e.target.value)}
-                  className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium"
-                >
-                  <option value="">All Examinations</option>
-                  {exams.map((ex) => (
-                    <option key={ex.id} value={ex.id}>
-                      {ex.title}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={reportClassFilter}
-                  onChange={(e) => setReportClassFilter(e.target.value)}
-                  className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium"
-                >
-                  <option value="">All Classes</option>
-                  {classes.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} {c.arm}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <button
-                type="button"
-                disabled={preparingPack || filteredReportCards.length === 0}
-                onClick={handleBatchPrintPack}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
-              >
-                <Printer className="h-4 w-4" />
-                <span>
-                  {preparingPack
-                    ? 'Preparing Pack...'
-                    : `Batch Print Pack (${filteredReportCards.length})`}
-                </span>
-              </button>
-            </div>
-
-            <ResponsiveTable
-              rows={filteredReportCards}
-              rowKey={(rc) => rc.id}
-              columns={[
-                {
-                  key: 'student',
-                  header: 'Student',
-                  mobileRole: 'primary',
-                  className: 'font-medium text-slate-900',
-                  render: (rc) => `${rc.student?.first_name || ''} ${rc.student?.last_name || ''}`.trim(),
-                },
-                {
-                  key: 'class',
-                  header: 'Class',
-                  mobileRole: 'secondary',
-                  className: 'text-xs text-slate-600',
-                  render: (rc) => (rc.class ? `${rc.class.name} ${rc.class.arm}` : '—'),
-                },
-                {
-                  key: 'average',
-                  header: 'Average',
-                  align: 'right',
-                  mobileRole: 'meta',
-                  className: 'text-xs font-semibold text-brand tabular-nums',
-                  render: (rc) => (
-                    <span className="text-sm font-bold text-brand tabular-nums">
-                      {Number(rc.average_score).toFixed(1)}%
-                    </span>
-                  ),
-                },
-                {
-                  key: 'total',
-                  header: 'Total Obtained',
-                  align: 'right',
-                  mobileRole: 'detail',
-                  className: 'text-xs tabular-nums',
-                  render: (rc) => <span className="tabular-nums">{rc.total_obtained}</span>,
-                },
-                ...(settings?.show_class_rankings !== false
-                  ? [
-                      {
-                        key: 'position',
-                        header: 'Position',
-                        align: 'right' as const,
-                        mobileRole: 'detail' as const,
-                        className: 'text-xs tabular-nums',
-                        render: (rc: ReportCard) =>
-                          rc.class_position ? `${rc.class_position} / ${rc.total_students_in_class}` : '—',
-                      },
-                    ]
-                  : []),
-                {
-                  key: 'remarks',
-                  header: 'Remarks',
-                  mobileRole: 'detail',
-                  className: 'max-w-[220px] text-[11px] text-slate-600',
-                  render: (rc) => (
-                    <div className="space-y-0.5">
-                      <p className="truncate">
-                        <span className="font-semibold text-slate-700">Teacher:</span>{' '}
-                        {rc.class_teacher_remark || <span className="text-slate-400">Not set</span>}
-                      </p>
-                      <p className="truncate">
-                        <span className="font-semibold text-slate-700">Principal:</span>{' '}
-                        {rc.principal_remark || <span className="text-slate-400">Not set</span>}
-                      </p>
-                    </div>
-                  ),
-                },
-                {
-                  key: 'action',
-                  header: 'Report Card',
-                  align: 'right',
-                  mobileRole: 'actions',
-                  render: (rc) => (
-                    <div className="flex flex-wrap items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void openRemarksWithReport(rc)}
-                        className="min-h-[44px] rounded-lg border border-brand/30 bg-blue-50 px-3 text-xs font-semibold text-brand hover:bg-blue-100 md:min-h-[36px]"
-                      >
-                        Edit Remarks
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openReportModal(rc)}
-                        className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 md:min-h-[36px]"
-                      >
-                        View report card
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void downloadReportCardPdf(rc)}
-                        className="min-h-[44px] rounded-lg bg-brand px-3 text-xs font-semibold text-white hover:bg-brand-hover md:min-h-[36px]"
-                      >
-                        Download PDF
-                      </button>
-                    </div>
-                  ),
-                },
-              ]}
-            />
-          </div>
-        )
-      ) : tab === 'subjects' ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {subjects.map((s) => (
-            <div key={s.id} className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="font-mono text-xs font-semibold text-blue-700">{s.code}</p>
-              <h3 className="mt-1 text-base font-bold text-slate-900">{s.name}</h3>
-              <p className="mt-1 text-xs capitalize text-slate-500">Level: {s.level_category}</p>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div className="space-y-6">
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() => setSessionModal(true)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white"
-            >
-              <Plus className="h-4 w-4" />
-              <span>New Academic Session</span>
-            </button>
-          </div>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {sessions.map((sess) => (
-              <div key={sess.id} className="rounded-xl border border-slate-200 bg-white p-5">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-base font-bold text-slate-900">{sess.name} Session</h3>
-                  {sess.is_current && <StatusText tone="success" label="Active Session" />}
-                </div>
-                <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
-                  {terms
-                    .filter((t) => t.session_id === sess.id)
-                    .map((tm) => (
-                      <div key={tm.id} className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-slate-800">{tm.name}</span>
-                        {tm.is_current ? (
-                          <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            Current Term
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleSwitchCurrentTerm(tm)}
-                            className="font-medium text-blue-600 hover:underline"
-                          >
-                            Set Current
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Modals */}
-      <Modal open={examModal} onClose={() => setExamModal(false)} title="Create Examination">
+  const dialogs = (
+    <>
+      <Modal open={examModal} onClose={() => setExamModal(false)} title="Add an exam" size="sm">
         <form onSubmit={handleCreateExam} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700">Examination Title</label>
+            <label className="label" htmlFor="exam-title">Name</label>
             <input
+              id="exam-title"
               type="text"
               required
               value={examTitle}
               onChange={(e) => setExamTitle(e.target.value)}
-              className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
+              placeholder={`${currentTerm?.name || 'First Term'} Exam`}
+              className="field mt-1.5 w-full"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700">Start Date</label>
-            <input
-              type="date"
-              value={examStart}
-              onChange={(e) => setExamStart(e.target.value)}
-              className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
-            />
+            <label className="label" htmlFor="exam-start">First day</label>
+            <input id="exam-start" type="date" value={examStart} onChange={(e) => setExamStart(e.target.value)} className="field mt-1.5 w-full" />
+            <p className="mt-1.5 text-sm text-slate-600">You can leave this empty.</p>
           </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setExamModal(false)} className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs">
-              Cancel
-            </button>
-            <button type="submit" disabled={saving} className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white">
-              {saving ? 'Creating...' : 'Create Exam'}
-            </button>
-          </div>
+          <button type="submit" disabled={saving} className="btn-main w-full">
+            {saving ? 'Adding' : 'Add exam'}
+          </button>
         </form>
       </Modal>
 
-      <Modal open={subjectModal} onClose={() => setSubjectModal(false)} title="Add Subject">
+      <Modal open={examPickerOpen} onClose={() => setExamPickerOpen(false)} title="Which exam?" size="sm">
+        <List>
+          {exams.map((ex) => (
+            <ListRow
+              key={ex.id}
+              title={ex.title}
+              detail={termName(ex)}
+              side={ex.id === chosenExamId ? 'Showing' : undefined}
+              onClick={() => {
+                setExamId(ex.id);
+                setExamPickerOpen(false);
+              }}
+            />
+          ))}
+        </List>
+      </Modal>
+
+      <Modal open={subjectModal} onClose={() => setSubjectModal(false)} title="Add a subject" size="sm">
         <form onSubmit={handleCreateSubject} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700">Subject Name</label>
-            <input type="text" required value={subjName} onChange={(e) => setSubjName(e.target.value)} placeholder="e.g. Physics" className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm" />
+            <label className="label" htmlFor="subject-name">Subject</label>
+            <input id="subject-name" type="text" required value={subjName} onChange={(e) => setSubjName(e.target.value)} placeholder="Physics" className="field mt-1.5 w-full" />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700">Code</label>
-              <input type="text" required value={subjCode} onChange={(e) => setSubjCode(e.target.value)} placeholder="PHY" className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 font-mono text-sm" />
+              <label className="label" htmlFor="subject-code">Short name</label>
+              <input id="subject-code" type="text" required value={subjCode} onChange={(e) => setSubjCode(e.target.value)} placeholder="PHY" className="field mt-1.5 w-full" />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700">Level</label>
+              <label className="label" htmlFor="subject-level">For</label>
               <select
+                id="subject-level"
                 value={subjLevel}
                 onChange={(e) => setSubjLevel(e.target.value as 'all' | LevelCategory)}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+                className="field mt-1.5 w-full"
               >
-                <option value="all">All Active Levels</option>
+                <option value="all">Every level</option>
                 {categoriesForLevels(meta.levels).map((lv) => (
                   <option key={lv} value={lv}>
                     {CATEGORY_LABELS[lv]}
@@ -1594,374 +1028,117 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
               </select>
             </div>
           </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setSubjectModal(false)} className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs">Cancel</button>
-            <button type="submit" disabled={saving} className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white">Add Subject</button>
-          </div>
+          <button type="submit" disabled={saving} className="btn-main w-full">
+            {saving ? 'Adding' : 'Add subject'}
+          </button>
         </form>
       </Modal>
 
-      <Modal open={sessionModal} onClose={() => setSessionModal(false)} title="New Academic Session">
+      <Modal open={sessionModal} onClose={() => setSessionModal(false)} title="Add a session" size="sm">
         <form onSubmit={handleCreateSession} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700">Session Name</label>
-            <input type="text" required value={sessName} onChange={(e) => setSessName(e.target.value)} placeholder="2026/2027" className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm" />
+            <label className="label" htmlFor="session-name">School year</label>
+            <input id="session-name" type="text" required value={sessName} onChange={(e) => setSessName(e.target.value)} placeholder="2027/2028" className="field mt-1.5 w-full" />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700">Start Date</label>
-              <input type="date" required value={sessStart} onChange={(e) => setSessStart(e.target.value)} className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm" />
+              <label className="label" htmlFor="session-start">First day</label>
+              <input id="session-start" type="date" required value={sessStart} onChange={(e) => setSessStart(e.target.value)} className="field mt-1.5 w-full" />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700">End Date</label>
-              <input type="date" required value={sessEnd} onChange={(e) => setSessEnd(e.target.value)} className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm" />
+              <label className="label" htmlFor="session-end">Last day</label>
+              <input id="session-end" type="date" required value={sessEnd} onChange={(e) => setSessEnd(e.target.value)} className="field mt-1.5 w-full" />
             </div>
           </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setSessionModal(false)} className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs">Cancel</button>
-            <button type="submit" disabled={saving} className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white">Create Session</button>
-          </div>
+          <p className="text-sm text-slate-600">We add First, Second and Third Term for you.</p>
+          <button type="submit" disabled={saving} className="btn-main w-full">
+            {saving ? 'Adding' : 'Add session'}
+          </button>
         </form>
       </Modal>
 
-      <Modal
-        open={Boolean(publishExam)}
-        onClose={() => setPublishExam(null)}
-        title="Publish Examination Results"
-        size="md"
-      >
-        {publishExam && (() => {
-          const readyClasses = classes.filter((cls) => {
-            const sub = submissionByExamClass.get(`${publishExam.id}:${cls.id}`);
-            if (sub?.status === 'submitted') return true;
-            if (!cls.class_teacher_id && sub?.status !== 'published' && publishUnassignedWithScores.has(cls.id)) return true;
-            return false;
-          });
-          const waitingClasses = classes.filter((cls) => {
-            const sub = submissionByExamClass.get(`${publishExam.id}:${cls.id}`);
-            return Boolean(cls.class_teacher_id) && sub?.status !== 'submitted' && sub?.status !== 'published';
-          });
-          const publishedClasses = classes.filter(
-            (cls) => submissionByExamClass.get(`${publishExam.id}:${cls.id}`)?.status === 'published'
-          );
+      <ConfirmDialog
+        open={Boolean(termToSet)}
+        onClose={() => setTermToSet(null)}
+        onConfirm={() => termToSet && void handleSwitchCurrentTerm(termToSet)}
+        title={`Make ${termToSet?.name || 'this'} the current term?`}
+        message="The whole school moves to this term: attendance, scores and fees all follow it."
+        confirmLabel="Make current"
+      />
 
-          return (
-            <div className="space-y-4">
-              <p className="text-xs leading-relaxed text-slate-600">
-                Only classes submitted by their form teacher (or classes with no form teacher assigned) can be published for{' '}
-                <span className="font-semibold text-slate-900">{publishExam.title}</span>. Existing remarks are preserved.
-              </p>
-
-              {publishAuditLoading ? (
-                <p className="text-xs text-slate-500">Checking class submission statuses...</p>
-              ) : (
-                <>
-                  {readyClasses.length > 0 ? (
-                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5">
-                      <p className="text-xs font-semibold text-emerald-950">
-                        Ready to publish ({readyClasses.length})
-                      </p>
-                      <div className="mt-2 space-y-2">
-                        {readyClasses.map((cls) => {
-                          const sub = submissionByExamClass.get(`${publishExam.id}:${cls.id}`);
-                          const busy = publishingClassId === `${publishExam.id}:${cls.id}`;
-                          return (
-                            <div
-                              key={cls.id}
-                              className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200/80 bg-white px-3 py-2"
-                            >
-                              <div className="min-w-0">
-                                <p className="truncate text-xs font-semibold text-slate-900">
-                                  {cls.name} {cls.arm}
-                                </p>
-                                <p className="text-[11px] text-slate-500">
-                                  {sub?.status === 'submitted'
-                                    ? 'Submitted by form teacher'
-                                    : 'No form teacher (direct admin publish)'}
-                                </p>
-                              </div>
-                              <button
-                                type="button"
-                                disabled={busy || saving}
-                                onClick={() => void handlePublishSingleClass(publishExam, cls)}
-                                className="min-h-[36px] shrink-0 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                              >
-                                {busy ? 'Publishing...' : 'Publish'}
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-600">
-                      No classes have submitted results waiting to be published right now.
-                    </div>
-                  )}
-
-                  {waitingClasses.length > 0 && (
-                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950">
-                      <div className="flex items-start gap-2.5">
-                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-                        <div className="min-w-0 flex-1">
-                          <p className="font-semibold">
-                            Waiting for form teacher ({waitingClasses.length}) — will NOT be published
-                          </p>
-                          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[11px] text-amber-900">
-                            {waitingClasses.map((cls) => {
-                              const tch = cls.class_teacher_id ? teacherById.get(cls.class_teacher_id) : null;
-                              return (
-                                <li key={cls.id}>
-                                  <span className="font-semibold">
-                                    {cls.name} {cls.arm}
-                                  </span>
-                                  {tch ? ` (${tch.first_name} ${tch.last_name})` : ''}
-                                </li>
-                              );
-                            })}
-                          </ul>
-                          <p className="mt-2 text-[11px] text-amber-800">
-                            These classes will NOT be published until their form teacher compiles results, adds remarks, and submits to admin.
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {publishedClasses.length > 0 && (
-                    <p className="text-[11px] text-slate-500">
-                      Already published: {publishedClasses.map((c) => `${c.name} ${c.arm}`).join(', ')}.
-                    </p>
-                  )}
-                </>
-              )}
-
-              <div className="flex flex-wrap justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => setPublishExam(null)}
-                  className="min-h-[42px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={saving || publishAuditLoading || readyClasses.length === 0}
-                  onClick={handlePublishResults}
-                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  <span>{saving ? 'Publishing...' : 'Publish all submitted classes'}</span>
-                </button>
-              </div>
-            </div>
-          );
-        })()}
+      <Modal open={publishOpen && Boolean(exam)} onClose={() => setPublishOpen(false)} title={`Publish ${countClasses(groups.ready.length)}?`} size="sm">
+        <div className="space-y-4">
+          <p>
+            Parents will get a message and can open the report cards for <strong>{exam?.title}</strong>.
+          </p>
+          <div className="rounded-xl bg-slate-100 p-4">
+            <p className="font-bold">Publishing now</p>
+            <p className="text-slate-600">{groups.ready.map(classLabel).join(', ')}</p>
+          </div>
+          {groups.waiting.length > 0 && (
+            <p className="text-sm text-slate-600">
+              Not included, because they are not ready: {groups.waiting.map(classLabel).join(', ')}.
+            </p>
+          )}
+          <button type="button" disabled={saving} onClick={() => void handlePublishResults()} className="btn-main w-full">
+            {saving ? 'Publishing' : 'Publish and tell parents'}
+          </button>
+        </div>
       </Modal>
 
-      <Modal
-        open={Boolean(reviewContext)}
-        onClose={() => setReviewContext(null)}
-        title={
-          reviewContext
-            ? `Review · ${reviewContext.cls.name} ${reviewContext.cls.arm}`
-            : 'Review Class Results'
-        }
-        subtitle={reviewContext?.exam.title}
-        size="xl"
-      >
-        {reviewLoading ? (
-          <SkeletonRows rows={6} cols={5} />
-        ) : reviewContext ? (
-          <ClassResultsSheet
-            readOnly
-            classLabel={`${reviewContext.cls.name} ${reviewContext.cls.arm}`.trim()}
-            examTitle={reviewContext.exam.title}
-            students={reviewContext.students}
-            subjects={reviewContext.subjects}
-            scores={reviewContext.scores}
-            reportCards={reviewContext.reportCards}
-            gradingScale={settings?.grading_scale}
-            showRankings={settings?.show_class_rankings !== false}
-            onSelectStudent={(_st, rc) => {
-              if (!rc) return;
-              const subjectMap = new Map(reviewContext.subjects.map((sub) => [sub.id, sub]));
-              const localScores = reviewContext.scores
-                .filter((s) => s.student_id === rc.student_id)
-                .map((s) => {
-                  const sub = subjectMap.get(s.subject_id);
-                  return s.subject || !sub ? s : { ...s, subject: sub };
-                });
-              void openRemarksWithReport(
-                {
-                  ...rc,
-                  class: rc.class || reviewContext.cls,
-                  examination: rc.examination || reviewContext.exam,
-                  total_students_in_class: rc.total_students_in_class || reviewContext.students.length,
-                },
-                localScores
-              );
-            }}
-            onEditRemark={(rc) => {
-              const subjectMap = new Map(reviewContext.subjects.map((sub) => [sub.id, sub]));
-              const localScores = reviewContext.scores
-                .filter((s) => s.student_id === rc.student_id)
-                .map((s) => {
-                  const sub = subjectMap.get(s.subject_id);
-                  return s.subject || !sub ? s : { ...s, subject: sub };
-                });
-              void openRemarksWithReport(
-                {
-                  ...rc,
-                  class: rc.class || reviewContext.cls,
-                  examination: rc.examination || reviewContext.exam,
-                  total_students_in_class: rc.total_students_in_class || reviewContext.students.length,
-                },
-                localScores
-              );
-            }}
-          />
-        ) : null}
-      </Modal>
+      <ConfirmDialog
+        open={Boolean(publishClass)}
+        onClose={() => setPublishClass(null)}
+        onConfirm={() => publishClass && void handlePublishSingleClass(publishClass.exam, publishClass.cls)}
+        loading={reviewBusy}
+        title={`Publish ${classLabel(publishClass?.cls)}?`}
+        message="Parents will get a message and can open the report cards."
+        confirmLabel="Publish and tell parents"
+      />
 
       <Modal
         open={Boolean(sendBackTarget)}
         onClose={() => setSendBackTarget(null)}
-        title={
-          sendBackTarget
-            ? `Send back · ${sendBackTarget.cls.name} ${sendBackTarget.cls.arm}`
-            : 'Send Back Results'
-        }
-        subtitle="The form teacher will be notified with your note so they can update and resubmit."
+        title={`Send ${classLabel(sendBackTarget?.cls)} back?`}
         size="sm"
       >
         <form onSubmit={handleSendBackSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-slate-700">Note to form teacher</label>
+            <label className="label" htmlFor="send-back-note">What should the form teacher change?</label>
             <textarea
+              id="send-back-note"
               required
               rows={3}
               value={sendBackNote}
               onChange={(e) => setSendBackNote(e.target.value)}
-              placeholder="e.g. Please check Maths scores for two students and update remarks."
-              className="mt-1 w-full rounded-lg border border-slate-200 p-3 text-sm"
+              placeholder="Please check the Maths scores for Ada and Tunde."
+              className="field mt-1.5 w-full"
             />
           </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setSendBackTarget(null)}
-              className="min-h-[42px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving || !sendBackNote.trim()}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-amber-600 px-4 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>{saving ? 'Sending...' : 'Send back'}</span>
-            </button>
-          </div>
+          <button type="submit" disabled={saving || !sendBackNote.trim()} className="btn-main w-full">
+            {saving ? 'Sending' : 'Send back'}
+          </button>
         </form>
       </Modal>
-
-      <ReportCardModal
-        open={Boolean(viewReport)}
-        onClose={() => setViewReport(null)}
-        school={activeSchool}
-        reportCard={viewReport?.card || null}
-        scores={viewReport?.scores || []}
-        showRankings={settings?.show_class_rankings !== false}
-        gradingScale={settings?.grading_scale}
-      />
 
       <Modal
         open={Boolean(editingRemarksCard)}
         onClose={() => setEditingRemarksCard(null)}
-        title="Report Card & Remarks"
-        subtitle={
-          editingRemarksCard
-            ? `${editingRemarksCard.student?.first_name || ''} ${editingRemarksCard.student?.last_name || ''}`.trim() +
-              (editingRemarksCard.class ? ` · ${editingRemarksCard.class.name} ${editingRemarksCard.class.arm}` : '')
-            : undefined
-        }
+        title={`${editingRemarksCard?.student?.first_name || ''} ${editingRemarksCard?.student?.last_name || ''}`.trim() || 'Report card'}
+        subtitle={[classLabel(editingRemarksCard?.class), editingRemarksCard?.examination?.title].filter(Boolean).join(', ') || undefined}
         size="xl"
         printable
       >
         {editingRemarksCard && (
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setSaving(true);
-              try {
-                const sb = requireSupabase();
-                const nextTeacherRemark = classTeacherRemarkInput.trim() || null;
-                const nextPrincipalRemark = principalRemarkInput.trim() || null;
-                const { error } = await sb
-                  .from('report_cards')
-                  .update({
-                    class_teacher_remark: nextTeacherRemark,
-                    principal_remark: nextPrincipalRemark,
-                  })
-                  .eq('id', editingRemarksCard.id);
-                if (error) throw error;
-
-                setReportCards((prev) =>
-                  prev.map((row) =>
-                    row.id === editingRemarksCard.id
-                      ? {
-                          ...row,
-                          class_teacher_remark: nextTeacherRemark,
-                          principal_remark: nextPrincipalRemark,
-                        }
-                      : row
-                  )
-                );
-                if (viewReport && viewReport.card.id === editingRemarksCard.id) {
-                  setViewReport({
-                    ...viewReport,
-                    card: {
-                      ...viewReport.card,
-                      class_teacher_remark: nextTeacherRemark,
-                      principal_remark: nextPrincipalRemark,
-                    },
-                  });
-                }
-                if (reviewContext) {
-                  setReviewContext({
-                    ...reviewContext,
-                    reportCards: reviewContext.reportCards.map((row) =>
-                      row.id === editingRemarksCard.id
-                        ? {
-                            ...row,
-                            class_teacher_remark: nextTeacherRemark,
-                            principal_remark: nextPrincipalRemark,
-                          }
-                        : row
-                    ),
-                  });
-                }
-                notify('success', 'Report card remarks saved');
-                setEditingRemarksCard(null);
-              } catch (err) {
-                notify('error', 'Could not save remarks', err instanceof Error ? err.message : undefined);
-              } finally {
-                setSaving(false);
-              }
-            }}
-            className="space-y-4"
-          >
-            <div className="no-print flex flex-wrap items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                <Printer className="h-3.5 w-3.5" />
-                <span>Print report card</span>
+          <form onSubmit={handleSaveRemarks} className="space-y-5">
+            <div className="no-print flex flex-wrap gap-3">
+              <button type="button" onClick={() => window.print()} className={btnPlain}>
+                <Printer className="h-5 w-5" />
+                Print
+              </button>
+              <button type="button" onClick={() => void downloadReportCardPdf(editingRemarksCard)} className={btnPlain}>
+                <Download className="h-5 w-5" />
+                Download PDF
               </button>
             </div>
             {editingRemarksLoading ? (
@@ -1983,44 +1160,32 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
                 />
               </div>
             )}
-            <div className="no-print space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <div className="no-print space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700">Class Teacher&apos;s Remark</label>
+                <label className="label" htmlFor="principal-comment">Principal&apos;s comment</label>
                 <textarea
-                  rows={3}
-                  value={classTeacherRemarkInput}
-                  onChange={(e) => setClassTeacherRemarkInput(e.target.value)}
-                  placeholder="e.g. A focused and respectful student who participates actively in class."
-                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-3 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">Principal&apos;s Remark</label>
-                <textarea
+                  id="principal-comment"
                   rows={3}
                   value={principalRemarkInput}
                   onChange={(e) => setPrincipalRemarkInput(e.target.value)}
-                  placeholder="e.g. Good performance this term. Keep it up!"
-                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-3 text-sm"
+                  placeholder="Good work this term. Keep it up."
+                  className="field mt-1.5 w-full"
                 />
               </div>
-              <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setEditingRemarksCard(null)}
-                  className="min-h-[42px] rounded-lg border border-slate-200 bg-white px-4 text-xs font-medium text-slate-700"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  <span>{saving ? 'Saving...' : 'Save Remarks'}</span>
-                </button>
+              <div>
+                <label className="label" htmlFor="teacher-comment">Form teacher&apos;s comment</label>
+                <textarea
+                  id="teacher-comment"
+                  rows={3}
+                  value={classTeacherRemarkInput}
+                  onChange={(e) => setClassTeacherRemarkInput(e.target.value)}
+                  placeholder="Works hard and takes part in class."
+                  className="field mt-1.5 w-full"
+                />
               </div>
+              <button type="submit" disabled={saving} className="btn-main w-full sm:w-auto">
+                {saving ? 'Saving' : 'Save comments'}
+              </button>
             </div>
           </form>
         )}
@@ -2033,8 +1198,390 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
         items={batchPack || []}
         showRankings={settings?.show_class_rankings !== false}
         gradingScale={settings?.grading_scale}
-        title="Batch Class Report Cards Pack"
       />
+    </>
+  );
+
+  if (reviewContext) {
+    const { cls, exam: reviewExam } = reviewContext;
+    const teacher = teacherName(cls);
+    const written = reviewContext.reportCards.filter((rc) => rc.principal_remark?.trim()).length;
+    return (
+      <SubPage id="class-results" onClose={() => setReviewContext(null)}>
+        <PageHeader title={classLabel(cls)} subtitle={reviewExam.title} actions={publishThisClass || undefined} barActions={null} />
+        <div className="mb-6 rounded-xl bg-slate-100 p-4">
+          <p className="font-bold">
+            {reviewState === 'published'
+              ? 'Published. Parents can see these results.'
+              : reviewState === 'ready'
+              ? teacher
+                ? `${teacher} has checked these results and sent them to you.`
+                : 'This class has no form teacher, so you check and publish it.'
+              : teacher
+              ? `${teacher} has not sent these results yet.`
+              : 'This class has no form teacher yet.'}
+          </p>
+          {reviewContext.reportCards.length > 0 && (
+            <p className="mt-0.5 text-sm text-slate-600">
+              Principal&apos;s comment written for {written} of {reviewContext.reportCards.length} students. Open a student to add one.
+            </p>
+          )}
+          {(!cls.class_teacher_id || reviewState === 'ready') && reviewState !== 'published' && (
+            <div className="mt-3 flex flex-wrap gap-3">
+              {!cls.class_teacher_id && (
+                <>
+                  <button type="button" disabled={reviewBusy} onClick={() => void handleCompileUnassignedClass(reviewExam, cls)} className={btnPlain}>
+                    {reviewBusy ? 'Working' : 'Work out the results'}
+                  </button>
+                  <button type="button" onClick={() => onNavigate?.('classes')} className={btnPlain}>
+                    Choose a form teacher
+                  </button>
+                </>
+              )}
+              {submissionByExamClass.get(`${reviewExam.id}:${cls.id}`)?.status === 'submitted' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSendBackNote('');
+                    setSendBackTarget({ exam: reviewExam, cls });
+                  }}
+                  className={btnPlain}
+                >
+                  Send back to the teacher
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        {reviewLoading ? (
+          <SkeletonRows rows={6} cols={5} />
+        ) : (
+          <ClassResultsSheet
+            readOnly
+            classLabel={classLabel(cls)}
+            examTitle={reviewExam.title}
+            students={reviewContext.students}
+            subjects={reviewContext.subjects}
+            scores={reviewContext.scores}
+            reportCards={reviewContext.reportCards}
+            gradingScale={settings?.grading_scale}
+            showRankings={settings?.show_class_rankings !== false}
+            onSelectStudent={(_student, rc) => rc && openFromReview(rc)}
+            onEditRemark={openFromReview}
+          />
+        )}
+        {publishThisClass && <StickyAction>{publishThisClass}</StickyAction>}
+        {dialogs}
+      </SubPage>
+    );
+  }
+
+  return (
+    <div>
+      <PageHeader
+        title="Results"
+        subtitle={tab === 'scores' ? `${selectedClassLabel}, ${selectedSubjectLabel}` : undefined}
+        helpId="admin-publish-results"
+        actions={
+          <>
+            {tab === 'exams' && groups.ready.length > 0 && addExam(btnPlain)}
+            {tab === 'scores' && (
+              <button type="button" onClick={() => setScorePickerOpen(true)} className={btnPlain}>
+                <SlidersHorizontal className="h-5 w-5" />
+                Change class or subject
+              </button>
+            )}
+            {mainAction}
+          </>
+        }
+        barActions={
+          tab === 'scores' ? (
+            <button type="button" aria-label="Choose class, subject and exam" onClick={() => setScorePickerOpen(true)} className={barIcon}>
+              <SlidersHorizontal className="h-6 w-6" />
+            </button>
+          ) : null
+        }
+      />
+      {desktop ? (
+        <>
+          <div className="mb-6">
+            <Chips label="Show" value={tab} options={TABS} onChange={changeTab} />
+          </div>
+          {band && <PageBand>{band}</PageBand>}
+        </>
+      ) : (
+        <PageBand>
+          <Chips label="Show" value={tab} options={TABS} onChange={changeTab} onBand />
+          {band}
+        </PageBand>
+      )}
+
+      {loading ? (
+        <SkeletonRows rows={5} cols={4} />
+      ) : tab === 'exams' ? (
+        !exam ? (
+          <EmptyState
+            icon={Award}
+            title="No exams yet"
+            description="Add an exam such as First Term Exam. Then teachers can enter scores for it."
+            helpId="admin-publish-results"
+          />
+        ) : (
+          <div className="space-y-8">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-lg font-bold">{exam.title}</p>
+                {termName(exam) && <p className="text-sm text-slate-600">{termName(exam)}</p>}
+              </div>
+              {exams.length > 1 && (
+                <button type="button" onClick={() => setExamPickerOpen(true)} className={`${textLink} shrink-0`}>
+                  Another exam
+                </button>
+              )}
+            </div>
+            {classes.length === 0 && (
+              <EmptyState icon={BookOpen} title="No classes yet" description="Add your classes first. Then their results will show here." />
+            )}
+            {classRows('Ready to publish', groups.ready, 'ready')}
+            {classRows('Waiting', groups.waiting, 'waiting')}
+            {classRows('Published', groups.published, 'published')}
+            {!desktop && groups.ready.length > 0 && addExam(btnPlain)}
+          </div>
+        )
+      ) : tab === 'scores' ? (
+        classStudents.length === 0 || !scoreExamId || !scoreSubjectId ? (
+          <EmptyState
+            icon={Award}
+            title={exams.length === 0 ? 'No exam yet' : subjects.length === 0 ? 'No subjects yet' : 'No students in this class yet'}
+            description={
+              exams.length === 0
+                ? 'Open Exams and add one. Then you can enter scores.'
+                : subjects.length === 0
+                ? 'Open Subjects and add one. Then you can enter scores.'
+                : 'Choose another class.'
+            }
+            action={
+              exams.length > 0 && subjects.length > 0 ? (
+                <button type="button" onClick={() => setScorePickerOpen(true)} className={btnPlain}>
+                  Choose another class
+                </button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => setScorePickerOpen(true)}
+              className="mb-2 flex min-h-[44px] w-full items-center justify-between gap-3 text-left lg:hidden"
+            >
+              <span className="min-w-0 truncate text-slate-600">{selectedExamLabel}</span>
+              <span className={textLink}>Change</span>
+            </button>
+            <VoiceScoreEntry students={classStudents} drafts={scoreDrafts} onScore={updateScoreCell} />
+            <ScoreSheet
+              students={classStudents}
+              drafts={scoreDrafts}
+              tooHigh={tooHigh}
+              gradingScale={settings?.grading_scale}
+              onChange={updateScoreCell}
+            />
+            {gradeSummary.enteredCount > 0 && (
+              <p className="mt-6 text-slate-600">
+                Class average {gradeSummary.avg.toFixed(1)}%. {gradeSummary.passRate}% have 50 or more.
+              </p>
+            )}
+          </>
+        )
+      ) : tab === 'reports' ? (
+        reportCards.length === 0 ? (
+          <EmptyState
+            icon={FileText}
+            title="No report cards yet"
+            description="They are made when a form teacher sends a class to you, or when you publish it."
+          />
+        ) : (
+          <>
+            <div className="mb-4 grid grid-cols-2 gap-3 lg:flex">
+              <select
+                aria-label="Exam"
+                value={reportExamFilter ?? ''}
+                onChange={(e) => {
+                  setReportExamFilter(e.target.value);
+                  setShownCards(PAGE);
+                }}
+                className="field w-full lg:!w-auto"
+              >
+                <option value="">Every exam</option>
+                {exams.map((ex) => (
+                  <option key={ex.id} value={ex.id}>
+                    {ex.title}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Class"
+                value={reportClassFilter}
+                onChange={(e) => {
+                  setReportClassFilter(e.target.value);
+                  setShownCards(PAGE);
+                }}
+                className="field w-full lg:!w-auto"
+              >
+                <option value="">Every class</option>
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {classLabel(c)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {filteredReportCards.length === 0 && <p className="text-slate-600">No report cards here. Choose another exam or class.</p>}
+            <List columns>
+              {filteredReportCards.slice(0, shownCards).map((rc) => {
+                const name = `${rc.student?.first_name || ''} ${rc.student?.last_name || ''}`.trim();
+                return (
+                  <ListRow
+                    key={rc.id}
+                    lead={<Avatar name={name} src={rc.student?.photo_url} />}
+                    title={name}
+                    detail={[
+                      classLabel(rc.class),
+                      settings?.show_class_rankings !== false && rc.class_position
+                        ? `number ${rc.class_position} of ${rc.total_students_in_class}`
+                        : '',
+                      reportExamFilter ? '' : rc.examination?.title,
+                    ]
+                      .filter(Boolean)
+                      .join(', ')}
+                    side={<span className="text-base text-slate-900">{Number(rc.average_score).toFixed(1)}%</span>}
+                    onClick={() => void openRemarksWithReport(rc)}
+                  />
+                );
+              })}
+            </List>
+            {filteredReportCards.length > shownCards && (
+              <button type="button" onClick={() => setShownCards((n) => n + PAGE)} className={`${btnPlain} mt-5`}>
+                Show more
+              </button>
+            )}
+          </>
+        )
+      ) : tab === 'subjects' ? (
+        subjects.length === 0 ? (
+          <EmptyState icon={BookOpen} title="No subjects yet" description="Add the subjects your school teaches, such as Mathematics." />
+        ) : (
+          <List columns>
+            {subjects.map((s) => (
+              <ListRow
+                key={s.id}
+                icon={BookOpen}
+                title={s.name}
+                detail={s.level_category === 'all' ? 'Every level' : CATEGORY_LABELS[s.level_category as LevelCategory] || s.level_category}
+                side={s.code}
+              />
+            ))}
+          </List>
+        )
+      ) : (
+        <div className="space-y-6">
+          {sessions.length === 0 && (
+            <EmptyState icon={Clock} title="No session yet" description="Add this school year. We add its three terms for you." />
+          )}
+          {sessions.map((sess) => {
+            const rows = (
+              <List>
+                {terms
+                  .filter((t) => t.session_id === sess.id)
+                  .map((tm) => (
+                    <li key={tm.id} className="flex min-h-[60px] items-center justify-between gap-3 py-2">
+                      <span className="text-base font-bold">{tm.name}</span>
+                      {tm.is_current ? (
+                        <span className="text-sm font-bold text-emerald-700">Current term</span>
+                      ) : (
+                        <button type="button" onClick={() => setTermToSet(tm)} className={textLink}>
+                          Make current
+                        </button>
+                      )}
+                    </li>
+                  ))}
+              </List>
+            );
+            return sess.is_current ? (
+              <section key={sess.id}>
+                <h2 className="text-lg font-bold">{sess.name}, this year</h2>
+                {rows}
+              </section>
+            ) : (
+              <Fold key={sess.id} title={sess.name}>
+                {rows}
+              </Fold>
+            );
+          })}
+        </div>
+      )}
+
+      {mainAction && <StickyAction>{mainAction}</StickyAction>}
+
+      <Modal open={scorePickerOpen} onClose={() => setScorePickerOpen(false)} title="Which scores?" size="sm">
+        <div className="space-y-4">
+          {[
+            {
+              id: 'score-class',
+              label: 'Class',
+              value: scoreClassId,
+              set: setScoreClassId,
+              options: classes.map((c) => ({ id: c.id, name: classLabel(c) })),
+            },
+            {
+              id: 'score-subject',
+              label: 'Subject',
+              value: scoreSubjectId,
+              set: setScoreSubjectId,
+              options: subjectsForClass(subjects, links, scoreClassId),
+            },
+            {
+              id: 'score-exam',
+              label: 'Exam',
+              value: scoreExamId,
+              set: setScoreExamId,
+              options: termExams.map((ex) => ({ id: ex.id, name: ex.title })),
+            },
+          ].map((pick) => (
+            <div key={pick.id}>
+              <label className="label" htmlFor={pick.id}>{pick.label}</label>
+              <select
+                id={pick.id}
+                value={pick.value}
+                onChange={(e) => {
+                  if (confirmDiscardScores()) pick.set(e.target.value);
+                }}
+                className="field mt-1.5 w-full"
+              >
+                {pick.options.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
+          <button type="button" onClick={() => setScorePickerOpen(false)} className="btn-main w-full">
+            Show scores
+          </button>
+        </div>
+      </Modal>
+
+      <ConfirmDialog
+        open={saveScoresConfirmOpen}
+        onClose={() => setSaveScoresConfirmOpen(false)}
+        onConfirm={() => void handleSaveScores()}
+        loading={saving}
+        title="Save these scores?"
+        message={`${gradeSummary.missingCount} of ${gradeSummary.totalStudents} students have no scores yet. You can add them later.`}
+        confirmLabel="Save scores"
+      />
+      {dialogs}
     </div>
   );
 }

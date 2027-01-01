@@ -30,20 +30,19 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
     if (!this.state.hasError) return this.props.children;
 
     return (
-      <div className="flex min-h-screen items-center justify-center bg-brand-page px-4 py-10">
-        <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 text-center sm:p-8">
+      <div className="flex min-h-screen items-center justify-center bg-white px-5 py-10">
+        <div className="w-full max-w-md text-center">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-red-50 text-red-600">
             <TriangleAlert className="h-6 w-6" />
           </div>
           <h1 className="mt-4 text-xl font-bold text-slate-900">Something went wrong</h1>
           <p className="mt-2 text-sm leading-relaxed text-slate-600">
-            The page hit an unexpected problem. Your data is safe. Reload to continue, and if it keeps happening,
-            please contact the school administrator.
+            Your records are safe. Open the page again, and tell the school office if this keeps happening.
           </p>
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="mt-5 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
+            className="btn-main mt-5 w-full"
           >
             <RefreshCw className="h-4 w-4" />
             <span>Reload</span>

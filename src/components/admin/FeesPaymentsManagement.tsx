@@ -1,49 +1,83 @@
 import { FeeRulesList } from './FeeRulesList';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bell,
-  CheckCircle2,
+  Check,
+  ChevronDown,
   CreditCard,
   Download,
-  ExternalLink,
   FileSpreadsheet,
   FileText,
+  HelpCircle,
+  Image as ImageIcon,
   MessageCircle,
-  MoreHorizontal,
+  MoreVertical,
+  Plus,
   Receipt,
+  Settings,
   ShieldCheck,
   Upload,
   Wallet,
-  XCircle,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { sortInvoicesDefault } from '../../lib/fees';
+import { cleanAmount, dueWords, groupByStudent, leftToPay, sortInvoicesDefault, withCommas, type StudentAccount } from '../../lib/fees';
+import { localIsoDate } from '../../lib/today';
 import { downloadCsv, formatDate, formatDateTime, formatNaira, loadFlutterwaveScript, parseCsvText } from '../../lib/formatters';
 import { fetchAllRows } from '../../lib/fetchAll';
 import { requireSupabase } from '../../lib/supabase';
 import { exportTable, type ExportFormat } from '../../lib/exportReport';
 import type { FeeCategory, PaymentProof, PaymentRecord, SchoolClass, StudentFee, Term } from '../../types/database';
 import { PaymentReceiptModal } from '../shared/PrintViews';
-import { ConfirmDialog, EmptyState, ErrorState, Modal, PageHeader, ResponsiveTable, SearchInput, SkeletonRows, StatusText } from '../ui/Primitives';
+import { Meter, PageBand, StickyAction, useIsDesktop } from '../layout/Band';
+import {
+  ActionMenu,
+  ActionMenuItem,
+  Avatar,
+  ConfirmDialog,
+  EmptyState,
+  ErrorState,
+  Modal,
+  PageHeader,
+  ResponsiveTable,
+  SearchInput,
+  SkeletonRows,
+  StatusText,
+  openHelpArticle,
+} from '../ui/Primitives';
+import { Chips } from '../ui/Chips';
+import { barIcon, btnMain, btnPlain, textLink } from '../ui/buttons';
+import { RecordPayment } from './RecordPayment';
 import { takeSearchHandoff } from '../../lib/searchHandoff';
 import { isOnlinePaymentEnabled, resolveFlutterwavePublicKey } from '../../lib/paymentConfig';
-import { buildPaymentReceiptPdf, downloadPdfFile, sharePdfOnWhatsApp } from '../../lib/sharePdf';
+import { buildPaymentReceiptPdf, buildWhatsAppUrl, downloadPdfFile, normalizeWhatsAppPhone, sharePdfOnWhatsApp } from '../../lib/sharePdf';
 import { useToast } from '../ui/Toast';
+
+type FeeTab = 'owing' | 'proofs' | 'paid' | 'history';
+type OwingFilter = 'all' | 'unpaid' | 'partial' | 'overdue';
+const ROWS = 30;
+const METHOD_NAMES: Record<string, string> = { bank_transfer: 'Transfer', cash: 'Cash', pos: 'POS', flutterwave: 'Online', paystack: 'Online' };
+const students = (n: number) => `${n} student${n === 1 ? '' : 's'}`;
 
 export function FeesPaymentsManagement() {
   const { activeSchool, settings, currentTerm, user } = useAuth();
   const { notify } = useToast();
+  const desktop = useIsDesktop();
   const symbol = settings?.currency_symbol || '₦';
   const onlinePaymentsEnabled = isOnlinePaymentEnabled(settings);
 
   const [handoff] = useState(() => takeSearchHandoff('fees'));
-  const [tab, setTab] = useState<'invoices' | 'proofs' | 'history'>(
-    handoff?.view === 'history' ? 'history' : handoff?.view === 'proofs' ? 'proofs' : 'invoices'
+  const [tab, setTab] = useState<FeeTab>(
+    handoff?.view === 'history' ? 'history' : handoff?.view === 'proofs' ? 'proofs' : 'owing'
   );
+  /** The Record a payment page. An empty id means the student is chosen there. */
+  const [paying, setPaying] = useState<{ studentId?: string } | null>(handoff?.view === 'record' ? {} : null);
+  const [openStudentId, setOpenStudentId] = useState<string | null>(null);
+  const [shownRows, setShownRows] = useState(ROWS);
   const [feeSearch, setFeeSearch] = useState(handoff?.query ?? '');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'unpaid' | 'partial' | 'paid' | 'overdue'>('all');
+  const [statusFilter, setStatusFilter] = useState<OwingFilter>('all');
   const [classFilter, setClassFilter] = useState<string>('all');
-  const [termFilter, setTermFilter] = useState<string>('all');
+  /** Empty until chosen: then it is this term if it has fees, and every term if not. */
+  const [chosenTerm, setChosenTerm] = useState<string>('');
   const [remindingId, setRemindingId] = useState<string | null>(null);
   const [categories, setCategories] = useState<FeeCategory[]>([]);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
@@ -54,9 +88,6 @@ export function FeesPaymentsManagement() {
   const [proofs, setProofs] = useState<PaymentProof[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
-  const [actionMenuFee, setActionMenuFee] = useState<StudentFee | null>(null);
-  const moreMenuRef = useRef<HTMLDivElement>(null);
   const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(null);
 
   // Modals
@@ -65,7 +96,6 @@ export function FeesPaymentsManagement() {
   const [feeCsvRows, setFeeCsvRows] = useState<Array<Record<string, string>>>([]);
   const [bulkReminding, setBulkReminding] = useState(false);
   const [remindConfirmOpen, setRemindConfirmOpen] = useState(false);
-  const [manualPayFee, setManualPayFee] = useState<StudentFee | null>(null);
   const [receiptPayment, setReceiptPayment] = useState<PaymentRecord | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -83,16 +113,8 @@ export function FeesPaymentsManagement() {
   const [assignAmount, setAssignAmount] = useState('');
   const [assignDueDate, setAssignDueDate] = useState('');
 
-  // Manual Payment Form
-  const [payAmount, setPayAmount] = useState('');
-  const [payMethod, setPayMethod] = useState<'bank_transfer' | 'cash' | 'pos'>('bank_transfer');
-  const [payRef, setPayRef] = useState('');
-  const [paidByName, setPaidByName] = useState('');
-  const [payNotes, setPayNotes] = useState('');
-
   const loadAll = useCallback(async () => {
     if (!activeSchool) return;
-    setLoading(true);
     setLoadError(null);
     try {
       const sb = requireSupabase();
@@ -111,7 +133,7 @@ export function FeesPaymentsManagement() {
         fetchAllRows(() =>
           sb
             .from('student_fees')
-            .select('*, student:students(id, first_name, last_name, admission_number, current_class_id, guardian_email, guardian_name, guardian_phone), fee_category:fee_categories(name), term:terms(name)')
+            .select('*, student:students(id, first_name, last_name, admission_number, photo_url, current_class_id, guardian_email, guardian_name, guardian_phone), fee_category:fee_categories(name), term:terms(name)')
             .eq('school_id', activeSchool.id)
             .order('created_at', { ascending: false })
             .order('id')
@@ -157,29 +179,12 @@ export function FeesPaymentsManagement() {
     } finally {
       setLoading(false);
     }
-  }, [activeSchool, assignClassId, notify]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSchool, notify]);
 
   useEffect(() => {
     loadAll();
   }, [loadAll]);
-
-  useEffect(() => {
-    if (!moreMenuOpen) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
-        setMoreMenuOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMoreMenuOpen(false);
-    };
-    document.addEventListener('mousedown', onDocClick);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDocClick);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [moreMenuOpen]);
 
   const classLevelById = useMemo(
     () => new Map(classes.map((c) => [c.id, c.level_category])),
@@ -217,7 +222,7 @@ export function FeesPaymentsManagement() {
   const handleAssignFee = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeSchool || !currentTerm) {
-      notify('error', 'No active term', 'Configure an active academic term in Academics before issuing invoices.');
+      notify('error', 'No active term', 'Choose the current term under Results first.');
       return;
     }
     const cleanFeeName = assignFeeName.trim().replace(/\s+/g, ' ');
@@ -268,8 +273,8 @@ export function FeesPaymentsManagement() {
       const created = Number(data ?? 0);
       notify(
         'success',
-        'Fees assigned',
-        `Created ${created} invoice${created === 1 ? '' : 's'} for ${cleanFeeName}.`
+        `${cleanFeeName} set`,
+        `Added for ${students(created)}.`
       );
       setAssignModal(false);
       setAssignFeeName('');
@@ -277,121 +282,130 @@ export function FeesPaymentsManagement() {
       setAssignDueDate('');
       await loadAll();
     } catch (err) {
-      notify('error', 'Fee assignment failed', err instanceof Error ? err.message : undefined);
+      notify('error', 'Fee not saved', err instanceof Error ? err.message : undefined);
     } finally {
       setSaving(false);
     }
   };
 
-  const reminderText = (f: StudentFee) => {
-    const balance = Math.max(0, Number(f.amount_due) - Number(f.amount_paid));
+  const reminderText = (list: StudentFee[]) => {
+    const f = list[0];
+    const total = list.reduce((n, x) => n + leftToPay(x), 0);
     const child = `${f.student?.first_name || ''} ${f.student?.last_name || ''}`.trim();
-    const what = [f.fee_category?.name, f.term?.name].filter(Boolean).join(' · ');
-    return `Dear ${f.student?.guardian_name || 'Parent/Guardian'}, this is a gentle reminder that ${child} has an outstanding balance of ${formatNaira(balance, symbol)}${what ? ` for ${what}` : ''}${f.due_date ? ` (due ${f.due_date})` : ''}. Kindly make payment at your earliest convenience. Thank you. - ${activeSchool?.name || ''}`;
+    const what = list.map((x) => [x.fee_category?.name, x.term?.name].filter(Boolean).join(', ')).filter(Boolean).join('; ');
+    const due = list.map((x) => x.due_date).filter(Boolean).sort()[0];
+    return `Dear ${f.student?.guardian_name || 'Parent/Guardian'}, this is a gentle reminder that ${child} has ${formatNaira(total, symbol)} left to pay${what ? ` for ${what}` : ''}${due ? `, due ${formatDate(due)}` : ''}. Kindly make payment at your earliest convenience. Thank you. - ${activeSchool?.name || ''}`;
   };
 
-  const whatsappReminderHref = (f: StudentFee) => {
-    const digits = (f.student?.guardian_phone || '').replace(/\D/g, '');
-    if (!digits) return null;
-    const intl = digits.startsWith('234') ? digits : digits.startsWith('0') ? `234${digits.slice(1)}` : digits;
-    return `https://wa.me/${intl}?text=${encodeURIComponent(reminderText(f))}`;
+  const whatsappReminderHref = (list: StudentFee[]) => {
+    const phone = list[0]?.student?.guardian_phone;
+    return normalizeWhatsAppPhone(phone) ? buildWhatsAppUrl(reminderText(list), phone) : null;
   };
 
-  /** Sends an in-app notification and logs reminder metadata. */
-  const sendSingleReminder = async (f: StudentFee): Promise<number> => {
+  /** Sends one app reminder per student to their parents. Returns how many students had a parent to tell. */
+  const sendReminders = async (accounts: StudentAccount[]): Promise<number> => {
     if (!activeSchool) return 0;
     const sb = requireSupabase();
-    const { data: links, error: linkError } = await sb
-      .from('student_guardians')
-      .select('parent:parents(user_id)')
-      .eq('student_id', f.student_id);
-    if (linkError) throw linkError;
-    const userIds = Array.from(
-      new Set(
-        ((links || []) as Array<{ parent: { user_id: string | null } | { user_id: string | null }[] | null }>)
-          .map((l) => (Array.isArray(l.parent) ? l.parent[0] : l.parent)?.user_id)
-          .filter((id): id is string => Boolean(id))
-      )
-    );
-    if (userIds.length === 0) return 0;
-
-    const msg = reminderText(f);
-    const { error } = await sb.from('notifications').insert(
-      userIds.map((user_id) => ({
-        school_id: activeSchool.id,
-        user_id,
-        category: 'fee',
-        title: 'School fees reminder',
-        message: msg,
-        link_path: '/fees',
-      }))
-    );
-    if (error) throw error;
-
     const nowIso = new Date().toISOString();
-    const nextCount = (f.reminder_count || 0) + 1;
-    // Best-effort tracking when migration 0003 columns/tables are applied
-    await sb
-      .from('student_fees')
-      .update({ last_reminded_at: nowIso, reminder_count: nextCount })
-      .eq('id', f.id)
-      .then(() => undefined, () => undefined);
-    await sb
-      .from('fee_reminder_logs')
-      .insert({
-        school_id: activeSchool.id,
-        student_fee_id: f.id,
-        student_id: f.student_id,
-        channel: 'in_app',
-        sent_by: user?.id || null,
-        message: msg,
-      })
-      .then(() => undefined, () => undefined);
+    let reached = 0;
+    for (let i = 0; i < accounts.length; i += 100) {
+      const batch = accounts.slice(i, i + 100);
+      const { data: links, error: linkError } = await sb
+        .from('student_guardians')
+        .select('student_id, parent:parents(user_id)')
+        .in('student_id', batch.map((a) => a.studentId));
+      if (linkError) throw linkError;
+      const parentsOf = new Map<string, Set<string>>();
+      ((links || []) as Array<{ student_id: string; parent: { user_id: string | null } | { user_id: string | null }[] | null }>).forEach((l) => {
+        const userId = (Array.isArray(l.parent) ? l.parent[0] : l.parent)?.user_id;
+        if (userId) parentsOf.set(l.student_id, (parentsOf.get(l.student_id) || new Set()).add(userId));
+      });
+      const told = batch.filter((a) => parentsOf.has(a.studentId));
+      if (told.length === 0) continue;
 
-    setFees((prev) =>
-      prev.map((row) => (row.id === f.id ? { ...row, last_reminded_at: nowIso, reminder_count: nextCount } : row))
-    );
-    return userIds.length;
+      const owing = new Map(told.map((a) => [a.studentId, a.fees.filter((f) => leftToPay(f) > 0)]));
+      const { error } = await sb.from('notifications').insert(
+        told.flatMap((a) =>
+          [...parentsOf.get(a.studentId)!].map((user_id) => ({
+            school_id: activeSchool.id,
+            user_id,
+            category: 'fee',
+            title: 'School fees reminder',
+            message: reminderText(owing.get(a.studentId)!),
+            link_path: '/fees',
+          }))
+        )
+      );
+      if (error) throw error;
+      reached += told.length;
+
+      // Keep count of the reminders. The parent already has the message, so a problem here is not shown.
+      const sentFees = [...owing.values()].flat();
+      const byCount = new Map<number, string[]>();
+      sentFees.forEach((f) => byCount.set(f.reminder_count || 0, [...(byCount.get(f.reminder_count || 0) || []), f.id]));
+      await Promise.all([
+        ...[...byCount].map(([count, ids]) =>
+          sb
+            .from('student_fees')
+            .update({ last_reminded_at: nowIso, reminder_count: count + 1 })
+            .in('id', ids)
+            .then(() => undefined, () => undefined)
+        ),
+        sb
+          .from('fee_reminder_logs')
+          .insert(
+            sentFees.map((f) => ({
+              school_id: activeSchool.id,
+              student_fee_id: f.id,
+              student_id: f.student_id,
+              channel: 'in_app',
+              sent_by: user?.id || null,
+              message: reminderText(owing.get(f.student_id)!),
+            }))
+          )
+          .then(() => undefined, () => undefined),
+      ]);
+      const sentIds = new Set(sentFees.map((f) => f.id));
+      setFees((prev) =>
+        prev.map((row) => (sentIds.has(row.id) ? { ...row, last_reminded_at: nowIso, reminder_count: (row.reminder_count || 0) + 1 } : row))
+      );
+    }
+    return reached;
   };
 
-  const handleSendReminder = async (f: StudentFee) => {
-    setRemindingId(f.id);
+  const handleSendReminder = async (account: StudentAccount) => {
+    setRemindingId(account.studentId);
     try {
-      const sentCount = await sendSingleReminder(f);
-      if (sentCount === 0) {
+      if ((await sendReminders([account])) === 0) {
         notify(
           'info',
-          'No parent login to notify',
-          whatsappReminderHref(f) ? 'This parent has no portal account yet. Use the WhatsApp button instead.' : 'This parent has no portal account or phone number on file.'
+          'This parent does not use the app yet',
+          whatsappReminderHref(account.fees) ? 'Send the reminder on WhatsApp instead.' : 'There is no phone number for them either.'
         );
         return;
       }
-      notify('success', 'Reminder sent', `${sentCount} parent account${sentCount > 1 ? 's' : ''} notified.`);
+      notify('success', 'Reminder sent');
     } catch (err) {
-      notify('error', 'Could not send reminder', err instanceof Error ? err.message : undefined);
+      notify('error', 'Reminder not sent', err instanceof Error ? err.message : undefined);
     } finally {
       setRemindingId(null);
     }
   };
 
   const handleBulkReminders = async () => {
-    const targets = visibleFees.filter((f) => Number(f.amount_due) - Number(f.amount_paid) > 0 && f.status !== 'waived');
-    if (targets.length === 0) return;
+    if (owingAccounts.length === 0) return;
     setBulkReminding(true);
-    let notifiedStudents = 0;
     try {
-      for (const f of targets.slice(0, 50)) {
-        const count = await sendSingleReminder(f);
-        if (count > 0) notifiedStudents += 1;
-      }
+      const reached = await sendReminders(owingAccounts);
+      const missed = owingAccounts.length - reached;
       setRemindConfirmOpen(false);
       notify(
-        'success',
-        'Fee reminders sent',
-        `${notifiedStudents} family portal account(s) notified across ${Math.min(targets.length, 50)} unpaid invoices.`
+        reached > 0 ? 'success' : 'info',
+        reached > 0 ? `Reminders sent for ${students(reached)}` : 'No reminder sent',
+        missed > 0 ? `${students(missed)} ${missed === 1 ? 'has' : 'have'} no parent using the app yet. Remind them on WhatsApp.` : undefined
       );
     } catch (err) {
-      notify('error', 'Bulk reminder failed', err instanceof Error ? err.message : undefined);
+      notify('error', 'Some reminders were not sent', err instanceof Error ? err.message : undefined);
     } finally {
       setBulkReminding(false);
     }
@@ -537,45 +551,83 @@ export function FeesPaymentsManagement() {
     }
   };
 
-  const today = new Date().toISOString().slice(0, 10);
-  const isOverdue = (f: StudentFee) =>
-    f.status !== 'paid' && f.status !== 'waived' && Boolean(f.due_date) && (f.due_date as string) < today;
+  const today = localIsoDate();
   const studentClassMap = useMemo(
     () => new Map(activeStudents.map((s) => [s.id, s.current_class_id])),
     [activeStudents]
   );
-  const pendingProofs = useMemo(() => proofs.filter((pr) => pr.status === 'pending'), [proofs]);
-  const pendingProofFeeIds = useMemo(() => new Set(pendingProofs.map((pr) => pr.student_fee_id)), [pendingProofs]);
+  const pendingProofFeeIds = useMemo(
+    () => new Set(proofs.filter((pr) => pr.status === 'pending').map((pr) => pr.student_fee_id)),
+    [proofs]
+  );
   const feeQuery = feeSearch.trim().toLowerCase();
-  const visibleFees = useMemo(() => {
-    const filtered = fees.filter((f) => {
-      if (statusFilter === 'unpaid' && f.status !== 'unpaid') return false;
-      if (statusFilter === 'partial' && f.status !== 'partial') return false;
-      if (statusFilter === 'paid' && f.status !== 'paid') return false;
-      if (statusFilter === 'overdue' && !isOverdue(f)) return false;
-      if (classFilter !== 'all') {
-        const clsId = f.class_id || f.student?.current_class_id || studentClassMap.get(f.student_id) || '';
-        if (clsId !== classFilter) return false;
-      }
-      if (termFilter !== 'all' && f.term_id !== termFilter) return false;
-      if (!feeQuery) return true;
-      return `${f.student?.first_name || ''} ${f.student?.last_name || ''} ${f.student?.admission_number || ''} ${f.fee_category?.name || ''}`
-        .toLowerCase()
-        .includes(feeQuery);
+  const thisTermHasFees = Boolean(currentTerm) && fees.some((f) => f.term_id === currentTerm?.id);
+  const termFilter = chosenTerm || (thisTermHasFees && currentTerm ? currentTerm.id : 'all');
+  const termFees = useMemo(
+    () => (termFilter === 'all' ? fees : fees.filter((f) => f.term_id === termFilter)),
+    [fees, termFilter]
+  );
+  const classById = useMemo(() => new Map(classes.map((c) => [c.id, `${c.name} ${c.arm}`])), [classes]);
+  const classIdOf = useCallback(
+    (f: StudentFee) => f.student?.current_class_id || studentClassMap.get(f.student_id) || f.class_id || '',
+    [studentClassMap]
+  );
+  const visibleFees = useMemo(
+    () =>
+      sortInvoicesDefault(
+        termFees.filter((f) => {
+          if (classFilter !== 'all' && classIdOf(f) !== classFilter) return false;
+          if (!feeQuery) return true;
+          return `${f.student?.first_name || ''} ${f.student?.last_name || ''} ${f.student?.admission_number || ''} ${f.fee_category?.name || ''}`
+            .toLowerCase()
+            .includes(feeQuery);
+        })
+      ),
+    [classFilter, classIdOf, feeQuery, termFees]
+  );
+  const accounts = useMemo(() => groupByStudent(visibleFees), [visibleFees]);
+  const owingAccounts = useMemo(
+    () =>
+      accounts.filter((a) => {
+        if (a.left <= 0) return false;
+        if (statusFilter === 'unpaid') return a.paid === 0;
+        if (statusFilter === 'partial') return a.paid > 0;
+        if (statusFilter === 'overdue') return Boolean(a.nextDue) && a.nextDue! < today;
+        return true;
+      }),
+    [accounts, statusFilter, today]
+  );
+  const paidAccounts = useMemo(() => accounts.filter((a) => a.left <= 0), [accounts]);
+  const totals = useMemo(() => {
+    const real = termFees.filter((f) => f.status !== 'waived');
+    return {
+      due: real.reduce((n, f) => n + Number(f.amount_due), 0),
+      paid: real.reduce((n, f) => n + Number(f.amount_paid), 0),
+      left: real.reduce((n, f) => n + leftToPay(f), 0),
+    };
+  }, [termFees]);
+  const olderDebt = useMemo(
+    () => (termFilter === 'all' ? 0 : fees.filter((f) => f.term_id !== termFilter).reduce((n, f) => n + leftToPay(f), 0)),
+    [fees, termFilter]
+  );
+  const openAccount = accounts.find((a) => a.studentId === openStudentId) ?? null;
+  // A parent can pay several fees with one transfer. Those share a file and are checked together.
+  const proofGroups = useMemo(() => {
+    const seen = new Map<string, PaymentProof[]>();
+    proofs.forEach((pr) => {
+      const key = `${pr.proof_path}|${pr.status}`;
+      seen.set(key, [...(seen.get(key) || []), pr]);
     });
-    return sortInvoicesDefault(filtered);
-  }, [classFilter, feeQuery, fees, statusFilter, studentClassMap, termFilter]);
+    return [...seen.values()];
+  }, [proofs]);
+  const waiting = proofGroups.filter((g) => g[0].status === 'pending');
+  const checked = proofGroups.filter((g) => g[0].status !== 'pending');
   const visiblePayments = payments.filter((p) => {
     if (!feeQuery) return true;
     return `${p.receipt_number || ''} ${p.student?.first_name || ''} ${p.student?.last_name || ''} ${p.student?.admission_number || ''}`
       .toLowerCase()
       .includes(feeQuery);
   });
-  const unpaidTargets = useMemo(
-    () => visibleFees.filter((f) => Number(f.amount_due) - Number(f.amount_paid) > 0 && f.status !== 'waived'),
-    [visibleFees]
-  );
-
   const openProofPreview = async (proof: PaymentProof) => {
     try {
       const sb = requireSupabase();
@@ -616,7 +668,7 @@ export function FeesPaymentsManagement() {
         p_payment_method: 'bank_transfer',
         p_reference: proof.reference,
         p_paid_by_name: proof.submitter?.full_name || proof.student?.guardian_name || null,
-        p_notes: proof.note ? `Bank transfer proof verified · ${proof.note}` : 'Bank transfer proof verified',
+        p_notes: proof.note ? `Bank transfer proof verified: ${proof.note}` : 'Bank transfer proof verified',
       });
       if (payErr) throw payErr;
 
@@ -651,7 +703,7 @@ export function FeesPaymentsManagement() {
             school_id: activeSchool.id,
             user_id: proof.submitted_by,
             category: 'fee',
-            title: 'Payment confirmed — Receipt ready',
+            title: 'Payment confirmed',
             message: `Your bank transfer of ${formatNaira(amount, symbol)} for ${childName} (${feeName}) has been verified${paymentRecord?.receipt_number ? `. Receipt ${paymentRecord.receipt_number} is ready to download.` : '.'}`,
             link_path: '/fees',
           })
@@ -670,7 +722,7 @@ export function FeesPaymentsManagement() {
         downloadPdfFile(pdfFile);
       }
 
-      notify('success', 'Payment recorded & receipt issued', `${formatNaira(amount, symbol)} verified for ${proof.reference}.`);
+      notify('success', 'Payment accepted', `${formatNaira(amount, symbol)} recorded. The parent can see the receipt.`);
       setPreviewProof(null);
       await loadAll();
     } catch (err) {
@@ -734,7 +786,6 @@ export function FeesPaymentsManagement() {
 
   const handleExport = async (format: ExportFormat) => {
     setExportingFormat(format);
-    setMoreMenuOpen(false);
     try {
       const isHistory = tab === 'history';
       const payload = isHistory
@@ -779,30 +830,17 @@ export function FeesPaymentsManagement() {
     }
   };
 
-  const handleRecordManualPayment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeSchool || !manualPayFee) return;
-    setSaving(true);
-    try {
-      const sb = requireSupabase();
-      const { error } = await sb.rpc('record_manual_payment', {
-        p_school_id: activeSchool.id,
-        p_student_fee_id: manualPayFee.id,
-        p_amount: Number(payAmount),
-        p_payment_method: payMethod,
-        p_reference: payRef.trim() || `MAN-${Date.now().toString().slice(-8)}`,
-        p_paid_by_name: paidByName.trim() || null,
-        p_notes: payNotes.trim() || null,
-      });
-      if (error) throw error;
-      notify('success', 'Payment recorded & verified', `${formatNaira(payAmount, symbol)} receipt issued.`);
-      setManualPayFee(null);
-      await loadAll();
-    } catch (err) {
-      notify('error', 'Payment recording failed', err instanceof Error ? err.message : undefined);
-    } finally {
-      setSaving(false);
-    }
+  const shareReceipt = async (p: PaymentRecord) => {
+    const schoolName = activeSchool?.name || 'School';
+    const file = await buildPaymentReceiptPdf({ schoolName, schoolAddress: activeSchool?.address, payment: p, currencySymbol: symbol });
+    const studentName = p.student ? `${p.student.first_name} ${p.student.last_name}`.trim() : 'Student';
+    const outcome = await sharePdfOnWhatsApp({
+      file,
+      title: `Receipt ${p.receipt_number}`,
+      text: `${schoolName}: receipt ${p.receipt_number} for ${studentName}, ${formatNaira(p.amount, symbol)}.`,
+      phone: p.student?.guardian_phone,
+    });
+    if (outcome === 'fallback') notify('info', 'Receipt downloaded', 'Attach it to the WhatsApp message.');
   };
 
   const handleFlutterwaveCheckout = async (fee: StudentFee) => {
@@ -869,608 +907,531 @@ export function FeesPaymentsManagement() {
     }
   };
 
+  const termName = termFilter === 'all' ? 'All terms' : terms.find((t) => t.id === termFilter)?.name || currentTerm?.name || '';
+  const pct = totals.due > 0 ? Math.round((totals.paid / totals.due) * 100) : 0;
+  const filtersOn = (classFilter !== 'all' ? 1 : 0) + (statusFilter !== 'all' ? 1 : 0);
+  const nameOf = (a: StudentAccount) => `${a.fees[0].student?.first_name || ''} ${a.fees[0].student?.last_name || ''}`.trim();
+  const classOf = (a: StudentAccount) => classById.get(classIdOf(a.fees[0])) || 'No class';
+  const tabs: Array<{ id: FeeTab; label: string }> = [
+    { id: 'owing', label: `Still to pay, ${owingAccounts.length}` },
+    { id: 'proofs', label: waiting.length ? `Proofs to check, ${waiting.length}` : 'Proofs' },
+    { id: 'paid', label: `Paid, ${paidAccounts.length}` },
+    { id: 'history', label: 'Receipts' },
+  ];
+  const chooseTab = (next: FeeTab) => {
+    setTab(next);
+    setShownRows(ROWS);
+  };
+
+  const moreMenu = (trigger: string, label: React.ReactNode) => (
+    <ActionMenu title="Fees" ariaLabel="More actions" triggerClassName={trigger} label={label}>
+      {(close) => (
+        <>
+          {!desktop && (
+            <ActionMenuItem icon={Settings} onClick={() => { close(); setAssignModal(true); }}>
+              Set fees
+            </ActionMenuItem>
+          )}
+          <ActionMenuItem icon={Upload} onClick={() => { close(); setFeeCsvModal(true); }}>
+            Add fees from a file (CSV)
+          </ActionMenuItem>
+          <ActionMenuItem icon={FileText} disabled={exportingFormat !== null} onClick={() => { close(); void handleExport('pdf'); }}>
+            Download {tab === 'history' ? 'receipts' : 'fees'} as PDF
+          </ActionMenuItem>
+          <ActionMenuItem icon={FileSpreadsheet} disabled={exportingFormat !== null} onClick={() => { close(); void handleExport('csv'); }}>
+            Download {tab === 'history' ? 'receipts' : 'fees'} as CSV
+          </ActionMenuItem>
+          <ActionMenuItem icon={HelpCircle} onClick={() => { close(); openHelpArticle('admin-setup-fees'); }}>
+            How this works
+          </ActionMenuItem>
+        </>
+      )}
+    </ActionMenu>
+  );
+
+  const filterMenu = (
+    <ActionMenu
+      title="Filter fees"
+      panelClassName="sm:min-w-[280px]"
+      triggerClassName={textLink}
+      label={filtersOn ? `Filter (${filtersOn})` : 'Filter'}
+    >
+      {(close) => (
+        <div className="space-y-4 p-1">
+          <label className="label">
+            Term
+            <select value={termFilter} onChange={(e) => setChosenTerm(e.target.value)} className="field mt-1.5">
+              <option value="all">All terms</option>
+              {terms.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="label">
+            Class
+            <select value={classFilter} onChange={(e) => setClassFilter(e.target.value)} className="field mt-1.5">
+              <option value="all">All classes</option>
+              {classes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} {c.arm}
+                </option>
+              ))}
+            </select>
+          </label>
+          {tab === 'owing' && (
+            <label className="label">
+              Show
+              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as OwingFilter)} className="field mt-1.5">
+                <option value="all">Everyone who owes</option>
+                <option value="overdue">Only those who are late</option>
+                <option value="unpaid">Paid nothing yet</option>
+                <option value="partial">Paid a part</option>
+              </select>
+            </label>
+          )}
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              className={btnPlain}
+              onClick={() => { setChosenTerm(''); setClassFilter('all'); setStatusFilter('all'); }}
+            >
+              Clear
+            </button>
+            <button type="button" className={btnMain} onClick={close}>
+              Show list
+            </button>
+          </div>
+        </div>
+      )}
+    </ActionMenu>
+  );
+
+  const moreRows = (total: number) =>
+    total > shownRows && (
+      <div className="mt-4 flex flex-wrap items-center gap-4">
+        <button type="button" onClick={() => setShownRows((n) => n + 60)} className={btnPlain}>
+          Show more
+        </button>
+        <span className="text-sm text-slate-600">
+          Showing {shownRows} of {total}
+        </span>
+      </div>
+    );
+
+  const proofCard = (group: PaymentProof[], position?: string) => {
+    const pr = group[0];
+    const isPending = pr.status === 'pending';
+    const busy = processingProofId === pr.id;
+    const total = group.reduce((n, p) => n + Number(p.status === 'approved' ? p.amount_recorded ?? p.amount_claimed : p.amount_claimed), 0);
+    const child = group.length > 1 ? `${group.length} fees` : pr.student?.first_name || 'a student';
+    return (
+      <div key={`${pr.id}-${pr.status}`} className="rounded-2xl bg-slate-100 p-4">
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-base font-bold">
+              {isPending ? `Payment proof${position ? `, ${position}` : ''}` : (
+                <StatusText
+                  tone={pr.status === 'approved' ? 'success' : 'danger'}
+                  label={pr.status === 'approved' ? 'Accepted' : 'Rejected'}
+                />
+              )}
+            </p>
+            <p className="mt-1 text-base">
+              {pr.submitter?.full_name || pr.student?.guardian_name || 'A parent'} paid <strong>{formatNaira(total, symbol)}</strong> for {child}
+            </p>
+            <p className="mt-0.5 text-sm text-slate-600">
+              {group.length > 1
+                ? group.map((p) => `${p.student?.first_name || ''} ${formatNaira(p.amount_claimed, symbol)}`).join(', ')
+                : [pr.student_fee?.fee_category?.name || 'School fee', pr.student_fee?.term?.name].filter(Boolean).join(', ')}
+            </p>
+            <p className="text-sm text-slate-600">
+              Sent {formatDateTime(pr.created_at)}
+              {pr.reference ? `, ref ${pr.reference}` : ''}
+            </p>
+            {pr.note && <p className="mt-1 text-sm">“{pr.note}”</p>}
+            {pr.status === 'rejected' && pr.rejection_reason && (
+              <p className="mt-1 text-sm text-red-700">You told them: {pr.rejection_reason}</p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => openProofPreview(pr)}
+            className="flex h-[72px] w-[68px] shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-slate-400 bg-white text-sm font-bold text-brand"
+          >
+            <ImageIcon className="h-5 w-5" />
+            View
+          </button>
+        </div>
+        {isPending && (
+          <>
+            {group.length === 1 && (
+              <details className="mt-1">
+                <summary className={`${textLink} cursor-pointer list-none`}>
+                  {Number(proofAmounts[pr.id] ?? pr.amount_claimed) === Number(pr.amount_claimed)
+                    ? 'A different amount came in'
+                    : `Record ${formatNaira(proofAmounts[pr.id], symbol)} instead`}
+                </summary>
+                <label className="label mb-2">
+                  Amount that reached the school ({symbol})
+                  <input
+                    inputMode="decimal"
+                    value={withCommas(proofAmounts[pr.id] ?? String(pr.amount_claimed))}
+                    onChange={(e) => setProofAmounts((prev) => ({ ...prev, [pr.id]: cleanAmount(e.target.value) }))}
+                    className="field mt-1.5"
+                  />
+                </label>
+              </details>
+            )}
+            <div className="mt-3 grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setRejectTarget(pr);
+                  setRejectReason('');
+                }}
+                className={btnPlain}
+              >
+                Reject
+              </button>
+              <button type="button" disabled={busy} onClick={() => handleApproveProof(pr)} className={btnMain}>
+                <Check className="h-5 w-5" />
+                {busy ? 'Saving...' : 'Accept'}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
+
+  if (paying) {
+    return (
+      <RecordPayment
+        studentId={paying.studentId}
+        onClose={(saved) => {
+          setPaying(null);
+          if (saved) void loadAll();
+        }}
+      />
+    );
+  }
+
+  const due = (a: StudentAccount) => {
+    if (a.fees.some((f) => pendingProofFeeIds.has(f.id))) return <span className="font-bold text-amber-700">Proof to check</span>;
+    const words = dueWords(a.nextDue, today);
+    return words ? <span className={words.late ? 'font-bold text-red-700' : ''}>{words.text}</span> : null;
+  };
+  const studentCell = (a: StudentAccount) => (
+    <span className="flex items-center gap-3">
+      <Avatar name={nameOf(a)} src={a.fees[0].student?.photo_url} />
+      <span className="min-w-0">
+        <span className="block font-bold">{nameOf(a)}</span>
+        <span className="block text-sm font-normal text-slate-600 md:hidden">{classOf(a)}</span>
+      </span>
+    </span>
+  );
+
   return (
     <div>
       <PageHeader
-        title="Fees & Payments"
-        subtitle="Set fee items, assign bills by section or class, record bank and cash receipts, and track online payments."
-        helpId="admin-setup-fees"
+        title="Fees"
+        subtitle={termName || undefined}
+        barActions={moreMenu(barIcon, <MoreVertical className="h-6 w-6" />)}
         actions={
-          <div className="flex w-full items-center gap-2 sm:w-auto">
-            <button
-              type="button"
-              onClick={() => setAssignModal(true)}
-              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover sm:flex-initial"
-            >
-              <Wallet className="h-4 w-4 shrink-0" />
-              <span>Assign fees</span>
+          <>
+            {moreMenu(btnPlain, <>More <ChevronDown className="h-4 w-4" /></>)}
+            <button type="button" onClick={() => setAssignModal(true)} className={btnPlain}>
+              <Settings className="h-5 w-5" />
+              Set fees
             </button>
-            <div className="relative" ref={moreMenuRef}>
-              <button
-                type="button"
-                aria-expanded={moreMenuOpen}
-                aria-haspopup="menu"
-                onClick={() => setMoreMenuOpen((v) => !v)}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-              >
-                <MoreHorizontal className="h-4 w-4" />
-                <span>More</span>
-              </button>
-              {moreMenuOpen && (
-                <div
-                  role="menu"
-                  className="absolute right-0 top-12 z-40 w-56 overflow-hidden rounded-xl border border-slate-200 bg-white py-1.5 shadow-xl shadow-slate-900/10"
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      setFeeCsvModal(true);
-                    }}
-                    className="flex min-h-[44px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                  >
-                    <Upload className="h-4 w-4 text-slate-500" />
-                    <span>Import Fee CSV</span>
-                  </button>
-                  {unpaidTargets.length > 0 && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={bulkReminding}
-                      onClick={() => { setMoreMenuOpen(false); setRemindConfirmOpen(true); }}
-                      className="flex min-h-[44px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-50"
-                    >
-                      <Bell className="h-4 w-4" />
-                      <span>{bulkReminding ? 'Sending reminders...' : `Remind all unpaid (${unpaidTargets.length})`}</span>
-                    </button>
-                  )}
-                  <div className="my-1 border-t border-slate-100" />
-                  <p className="px-3.5 py-1 text-[11px] font-medium text-slate-500">
-                    Export {tab === 'history' ? 'Receipts' : 'Invoices'}
-                  </p>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={exportingFormat !== null}
-                    onClick={() => handleExport('pdf')}
-                    className="flex min-h-[44px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
-                  >
-                    <FileText className="h-4 w-4 text-slate-500" />
-                    <span>{exportingFormat === 'pdf' ? 'Preparing PDF...' : 'Download as PDF'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={exportingFormat !== null}
-                    onClick={() => handleExport('csv')}
-                    className="flex min-h-[44px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
-                  >
-                    <FileSpreadsheet className="h-4 w-4 text-slate-500" />
-                    <span>{exportingFormat === 'csv' ? 'Preparing CSV...' : 'Download as CSV'}</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
+            <button type="button" onClick={() => setPaying({})} className={btnMain}>
+              <Wallet className="h-5 w-5" />
+              Record a payment
+            </button>
+          </>
         }
       />
-
-      {/* Sticky Tabs + Search & Filter Bar */}
-      <div className="sticky top-[56px] z-20 -mx-3.5 mb-4 border-b border-slate-200/80 bg-slate-50/95 px-3.5 py-2.5 backdrop-blur sm:top-[64px] sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
-        <div className="flex flex-col gap-2.5">
-          <div className="flex gap-1 overflow-x-auto rounded-lg bg-slate-200/70 p-1">
-            {[
-              { id: 'invoices', label: `Invoices (${fees.length})` },
-              { id: 'proofs', label: 'Payment Proof', badge: pendingProofs.length },
-              { id: 'history', label: `Receipts (${payments.length})` },
-            ].map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id as 'invoices' | 'proofs' | 'history')}
-                className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-xs font-semibold sm:flex-initial ${
-                  tab === t.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <span>{t.label}</span>
-                {typeof t.badge === 'number' && t.badge > 0 && (
-                  <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
-                    {t.badge}
-                  </span>
-                )}
-              </button>
-            ))}
+      {!loading && !loadError && totals.due > 0 && (
+        <PageBand>
+          <div className="flex flex-wrap items-end justify-between gap-x-4">
+            <p>
+              <span className="font-display text-[32px] font-bold leading-none tracking-tight">{formatNaira(totals.paid, symbol)}</span>{' '}
+              paid<span className="hidden lg:inline"> of {formatNaira(totals.due, symbol)}</span>
+            </p>
+            <p className="hidden text-white/80 lg:block">{formatNaira(totals.left, symbol)} left to collect</p>
           </div>
-
-          {(tab === 'invoices' || tab === 'history') && (
-            <div className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-0.5">
-              <div className="min-w-[200px] flex-1 sm:max-w-xs">
-                <SearchInput
-                  value={feeSearch}
-                  onChange={setFeeSearch}
-                  placeholder={tab === 'invoices' ? 'Search student or fee' : 'Search receipts'}
-                />
-              </div>
-              {tab === 'invoices' && (
-                <>
-                  <select
-                    aria-label="Filter by status"
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value as 'all' | 'unpaid' | 'partial' | 'paid' | 'overdue')}
-                    className="min-h-[42px] shrink-0 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
-                  >
-                    <option value="all">All statuses</option>
-                    <option value="unpaid">Unpaid</option>
-                    <option value="partial">Partial</option>
-                    <option value="paid">Paid</option>
-                    <option value="overdue">Overdue</option>
-                  </select>
-                  <select
-                    aria-label="Filter by class"
-                    value={classFilter}
-                    onChange={(e) => setClassFilter(e.target.value)}
-                    className="min-h-[42px] shrink-0 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
-                  >
-                    <option value="all">All classes</option>
-                    {classes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} {c.arm}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    aria-label="Filter by term"
-                    value={termFilter}
-                    onChange={(e) => setTermFilter(e.target.value)}
-                    className="min-h-[42px] shrink-0 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
-                  >
-                    <option value="all">All terms</option>
-                    {terms.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name}
-                      </option>
-                    ))}
-                  </select>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
+          <div className="mt-3">
+            <Meter onBand label="Fees paid" value={totals.paid} max={totals.due} />
+          </div>
+          <div className="mt-2.5 flex justify-between gap-3 text-sm text-white/80 lg:hidden">
+            <span>{formatNaira(totals.left, symbol)} left to collect</span>
+            <span>{pct}% paid</span>
+          </div>
+        </PageBand>
+      )}
 
       {loadError ? (
         <ErrorState message={loadError} onRetry={loadAll} />
       ) : loading ? (
-        <SkeletonRows rows={6} cols={5} />
-      ) : tab === 'invoices' ? (
-        <ResponsiveTable
-          rows={visibleFees}
-          rowKey={(f) => f.id}
-          empty={
-            fees.length === 0 ? (
-              <EmptyState
-                icon={CreditCard}
-                title="No fee invoices yet"
-                description="Create your fee items first (like Tuition or PTA Levy in ₦), then assign them to students to generate term bills."
-                steps={[
-                  'Add fee items and amounts under Fee categories',
-                  'Assign fees to the whole school, a section, or one class',
-                  'Record bank transfer or cash payments as receipts arrive',
-                ]}
-                helpId="admin-assign-fees"
-                action={
-                  <button
-                    type="button"
-                    onClick={() => setAssignModal(true)}
-                    className="min-h-[44px] rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover"
-                  >
-                    Assign fees
-                  </button>
-                }
-              />
-            ) : (
-              <EmptyState
-                icon={CreditCard}
-                title="No matching invoices"
-                description="Try clearing your search or choosing another status filter."
-              />
-            )
-          }
-          columns={[
-            {
-              key: 'student',
-              header: 'Student',
-              mobileRole: 'primary',
-              render: (f) => (
-                <div>
-                  <p className="font-semibold text-slate-900">
-                    {f.student?.first_name} {f.student?.last_name}
-                  </p>
-                  <p className="font-mono text-[11px] font-normal text-slate-500">{f.student?.admission_number}</p>
-                </div>
-              ),
-            },
-            {
-              key: 'category',
-              header: 'Fee for',
-              mobileRole: 'secondary',
-              className: 'text-xs text-slate-700',
-              render: (f) => `${f.fee_category?.name || 'Fee'}${f.term?.name ? ` · ${f.term.name}` : ''}`,
-            },
-            {
-              key: 'balance',
-              header: 'Balance',
-              align: 'right',
-              mobileRole: 'meta',
-              className: 'text-xs font-semibold text-slate-900 tabular-nums',
-              render: (f) => {
-                const balance = Math.max(0, Number(f.amount_due) - Number(f.amount_paid));
-                return (
-                  <div className="flex flex-col items-end gap-0.5">
-                    <span className="text-sm font-bold text-slate-900 tabular-nums">{formatNaira(balance, symbol)}</span>
-                    <StatusText
-                      tone={
-                        pendingProofFeeIds.has(f.id)
-                          ? 'warning'
-                          : f.status === 'paid'
-                          ? 'success'
-                          : f.status === 'partial'
-                          ? 'warning'
-                          : 'danger'
-                      }
-                      label={
-                        pendingProofFeeIds.has(f.id)
-                          ? 'Awaiting confirmation'
-                          : isOverdue(f)
-                          ? 'Overdue'
-                          : f.status === 'paid'
-                          ? 'Paid'
-                          : f.status === 'partial'
-                          ? 'Partial'
-                          : 'Unpaid'
-                      }
-                    />
-                  </div>
-                );
-              },
-            },
-            {
-              key: 'due',
-              header: 'Due',
-              align: 'right',
-              mobileRole: 'detail',
-              className: 'text-xs tabular-nums text-slate-700',
-              render: (f) => <span className="tabular-nums">{formatNaira(f.amount_due, symbol)}</span>,
-            },
-            {
-              key: 'paid',
-              header: 'Paid',
-              align: 'right',
-              mobileRole: 'detail',
-              className: 'text-xs text-emerald-700 tabular-nums',
-              render: (f) => <span className="font-medium text-emerald-700 tabular-nums">{formatNaira(f.amount_paid, symbol)}</span>,
-            },
-            {
-              key: 'status',
-              header: 'Status',
-              mobileRole: 'detail',
-              mobileLabel: 'Reminders',
-              render: (f) => (
-                <div>
-                  <span className="hidden md:inline-flex">
-                    <StatusText
-                      tone={f.status === 'paid' ? 'success' : f.status === 'partial' ? 'warning' : 'danger'}
-                      label={f.status === 'paid' ? 'Paid' : f.status === 'partial' ? 'Partial' : 'Unpaid'}
-                    />
-                  </span>
-                  {isOverdue(f) && <p className="hidden text-[11px] font-semibold text-red-600 md:block md:mt-1">Overdue</p>}
-                  {(f.reminder_count || 0) > 0 ? (
-                    <p className="text-[11px] text-slate-500 tabular-nums md:mt-0.5">
-                      Reminded {f.reminder_count}x · {formatDate(f.last_reminded_at)}
-                    </p>
-                  ) : (
-                    <p className="text-[11px] text-slate-400 md:hidden">No reminders yet</p>
-                  )}
-                </div>
-              ),
-            },
-            {
-              key: 'actions',
-              header: 'Actions',
-              align: 'right',
-              mobileRole: 'actions',
-              render: (f) => {
-                const balance = Math.max(0, Number(f.amount_due) - Number(f.amount_paid));
-                if (balance <= 0) return null;
-                return (
-                  <div className="flex items-center justify-end gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setManualPayFee(f);
-                        setPayAmount(String(balance));
-                        setPayRef('');
-                        setPaidByName(f.student?.guardian_name || '');
-                        setPayNotes('');
-                      }}
-                      className="min-h-[42px] rounded-lg bg-brand px-3.5 text-xs font-semibold text-white hover:bg-brand-hover"
-                    >
-                      Record payment
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="More invoice actions"
-                      onClick={() => setActionMenuFee(f)}
-                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                    >
-                      <MoreHorizontal className="h-4 w-4" />
-                    </button>
-                  </div>
-                );
-              },
-            },
+        <SkeletonRows rows={6} cols={3} />
+      ) : fees.length === 0 && proofs.length === 0 ? (
+        <EmptyState
+          icon={CreditCard}
+          title="No fees set yet"
+          description="Set a fee, such as school fees or PTA levy, and choose who pays it. Each student then gets their own balance."
+          steps={[
+            'Type what the fee is for and how much it is.',
+            'Choose the whole school, a section or one class.',
+            'Record payments as they come in. The app makes the receipts.',
           ]}
+          helpId="admin-assign-fees"
+          action={
+            <button type="button" onClick={() => setAssignModal(true)} className={btnMain}>
+              Set a fee
+            </button>
+          }
         />
-      ) : tab === 'proofs' ? (
-        proofs.length === 0 ? (
-          <EmptyState
-            icon={ShieldCheck}
-            title="No payment proofs submitted yet"
-            description="When parents tap 'Pay by Bank Transfer' and upload proof of payment, it will appear here for review."
-          />
-        ) : (
-          <div className="space-y-3">
-            {proofs.map((pr) => {
-              const isPending = pr.status === 'pending';
-              const busy = processingProofId === pr.id;
-              // Fees paid with one transfer share a proof file and are shown as one card.
-              const group = proofs.filter((p) => p.proof_path === pr.proof_path && p.status === pr.status);
-              if (group[0].id !== pr.id) return null;
-              const groupTotal = group.reduce((n, p) => n + Number(p.status === 'approved' ? p.amount_recorded ?? p.amount_claimed : p.amount_claimed), 0);
-              return (
-                <div
-                  key={pr.id}
-                  className={`rounded-xl border bg-white p-4 sm:p-5 ${
-                    isPending ? 'border-amber-200 ring-1 ring-amber-100' : 'border-slate-200'
-                  }`}
-                >
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="min-w-0 space-y-1 text-xs">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="text-sm font-bold text-slate-900">
-                          {pr.student ? `${pr.student.first_name} ${pr.student.last_name}` : 'Student'}
-                        </p>
-                        <StatusText
-                          tone={pr.status === 'approved' ? 'success' : pr.status === 'rejected' ? 'danger' : 'warning'}
-                          label={pr.status === 'approved' ? 'Recorded' : pr.status === 'rejected' ? 'Rejected' : 'Pending'}
-                        />
-                      </div>
-                      <p className="text-slate-600">
-                        {pr.student_fee?.fee_category?.name || 'School Fee'}
-                        {pr.student_fee?.term?.name ? ` · ${pr.student_fee.term.name}` : ''}
-                        {' · Ref '}
-                        <span className="font-mono font-semibold text-slate-800">{pr.reference}</span>
-                      </p>
-                      <p className="text-slate-500">
-                        Parent: <span className="font-medium text-slate-700">{pr.submitter?.full_name || pr.student?.guardian_name || '—'}</span>
-                        {' · '}
-                        {formatDateTime(pr.created_at)}
-                      </p>
-                      {group.length > 1 && (
-                        <ul className="rounded-lg bg-slate-50 px-2.5 py-1.5">
-                          {group.map((p) => (
-                            <li key={p.id}>
-                              {p.student?.first_name} · {p.student_fee?.fee_category?.name || 'School Fee'} ·{' '}
-                              {formatNaira(Number(p.amount_claimed), symbol)}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      {pr.note && <p className="rounded-lg bg-slate-50 px-2.5 py-1.5 text-slate-700">Note: {pr.note}</p>}
-                      {pr.status === 'rejected' && pr.rejection_reason && (
-                        <p className="rounded-lg bg-red-50 px-2.5 py-1.5 text-red-800">
-                          Rejected: {pr.rejection_reason}
-                        </p>
-                      )}
-                    </div>
+      ) : (
+        <>
+          <div className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <Chips label="Which fees" value={tab} options={tabs} onChange={chooseTab} />
+            {tab !== 'proofs' && (
+              <div className="flex items-center gap-4 lg:w-[380px]">
+                <SearchInput
+                  wide
+                  value={feeSearch}
+                  onChange={(v) => { setFeeSearch(v); setShownRows(ROWS); }}
+                  placeholder={tab === 'history' ? 'Name or receipt number' : 'Find a student'}
+                />
+                {tab !== 'history' && filterMenu}
+              </div>
+            )}
+          </div>
 
-                    <div className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
-                      <p className="text-base font-bold text-slate-900 tabular-nums">
-                        {formatNaira(groupTotal, symbol)}
-                      </p>
+          {tab === 'owing' && (
+            <>
+              {!desktop && waiting.length > 0 && !feeQuery && (
+                <div className="mb-7">{proofCard(waiting[0], waiting.length > 1 ? `1 of ${waiting.length}` : undefined)}</div>
+              )}
+              <div className="mb-1 flex min-h-[44px] items-center justify-between gap-3">
+                <h2 className="text-lg font-bold">Still to pay</h2>
+                {owingAccounts.length > 0 && (
+                  <button type="button" disabled={bulkReminding} onClick={() => setRemindConfirmOpen(true)} className={textLink}>
+                    {owingAccounts.length === 1 ? 'Remind them' : `Remind all ${owingAccounts.length}`}
+                  </button>
+                )}
+              </div>
+              {olderDebt > 0 && (
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 rounded-xl bg-amber-50 px-4 py-2 text-sm text-amber-950">
+                  <p>{formatNaira(olderDebt, symbol)} is still owed from other terms.</p>
+                  <button type="button" onClick={() => setChosenTerm('all')} className="min-h-[44px] font-bold underline underline-offset-4">
+                    Show all terms
+                  </button>
+                </div>
+              )}
+              <ResponsiveTable
+                rows={owingAccounts.slice(0, shownRows)}
+                rowKey={(a) => a.studentId}
+                onRowClick={(a) => setOpenStudentId(a.studentId)}
+                empty={
+                  feeQuery || filtersOn ? (
+                    <EmptyState icon={CreditCard} title="No one found" description="No student who owes fees matches this search." />
+                  ) : (
+                    <EmptyState icon={Check} title="Everyone has paid" description={`There is nothing left to collect for ${termName || 'this term'}.`} />
+                  )
+                }
+                columns={[
+                  { key: 'student', header: 'Student', mobileRole: 'primary', render: studentCell },
+                  { key: 'class', header: 'Class', mobileRole: 'hidden', render: classOf },
+                  { key: 'fee', header: 'Fee', align: 'right', mobileRole: 'hidden', className: 'tabular-nums', render: (a) => formatNaira(a.due, symbol) },
+                  { key: 'paid', header: 'Paid', align: 'right', mobileRole: 'hidden', className: 'tabular-nums', render: (a) => formatNaira(a.paid, symbol) },
+                  {
+                    key: 'left',
+                    header: 'Left to pay',
+                    align: 'right',
+                    mobileRole: 'meta',
+                    render: (a) => (
+                      <>
+                        <span className="block text-base font-bold tabular-nums">{formatNaira(a.left, symbol)}</span>
+                        <span className="block md:hidden">{due(a)}</span>
+                      </>
+                    ),
+                  },
+                  { key: 'when', header: 'When', mobileRole: 'hidden', render: due },
+                  {
+                    key: 'record',
+                    header: '',
+                    align: 'right',
+                    mobileRole: 'hidden',
+                    render: (a) => (
                       <button
                         type="button"
-                        onClick={() => openProofPreview(pr)}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPaying({ studentId: a.studentId });
+                        }}
+                        className={`${btnPlain} btn-small whitespace-nowrap`}
                       >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        <span>View proof</span>
+                        Record payment
                       </button>
-                    </div>
-                  </div>
+                    ),
+                  },
+                ]}
+              />
+              {moreRows(owingAccounts.length)}
+            </>
+          )}
 
-                  {isPending && (
-                    <div className="mt-4 flex flex-wrap items-end justify-between gap-3 border-t border-slate-100 pt-3">
-                      <label className={group.length > 1 ? 'hidden' : 'block w-full sm:w-48'}>
-                        <span className="block text-[11px] font-semibold text-slate-600">
-                          Amount to record ({symbol})
-                        </span>
-                        <input
-                          type="number"
-                          min="1"
-                          step="0.01"
-                          value={proofAmounts[pr.id] ?? String(pr.amount_claimed)}
-                          onChange={(e) => setProofAmounts((prev) => ({ ...prev, [pr.id]: e.target.value }))}
-                          className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-200 px-3 text-sm font-semibold tabular-nums"
-                        />
-                      </label>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => {
-                            setRejectTarget(pr);
-                            setRejectReason('');
-                          }}
-                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3.5 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
-                        >
-                          <XCircle className="h-4 w-4" />
-                          <span>Reject</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => handleApproveProof(pr)}
-                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                        >
-                          <CheckCircle2 className="h-4 w-4" />
-                          <span>{busy ? 'Recording...' : 'Record Payment'}</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )
-      ) : (
-        <ResponsiveTable
-          rows={visiblePayments}
-          rowKey={(p) => p.id}
-          empty={
-            <EmptyState
-              icon={Receipt}
-              title="No receipts found"
-              description={payments.length === 0 ? 'Recorded cash, bank transfer, and online payments will appear here.' : 'No receipts match your search.'}
-            />
-          }
-          columns={[
-            {
-              key: 'receipt_number',
-              header: 'Receipt No.',
-              mobileRole: 'secondary',
-              className: 'font-mono text-xs font-semibold text-slate-900',
-              render: (p) => <span className="font-mono text-xs text-slate-600">{p.receipt_number}</span>,
-            },
-            {
-              key: 'student',
-              header: 'Student',
-              mobileRole: 'primary',
-              className: 'text-xs font-medium text-slate-900',
-              render: (p) => (p.student ? `${p.student.first_name} ${p.student.last_name}` : '—'),
-            },
-            {
-              key: 'amount',
-              header: 'Amount',
-              align: 'right',
-              mobileRole: 'meta',
-              className: 'text-xs font-semibold text-emerald-700 tabular-nums',
-              render: (p) => (
-                <div className="flex flex-col items-end gap-0.5">
-                  <span className="text-sm font-bold text-emerald-700 tabular-nums">{formatNaira(p.amount, symbol)}</span>
-                  <StatusText
-                    tone={p.verification_status === 'verified' ? 'success' : 'warning'}
-                    label={p.verification_status}
+          {tab === 'proofs' &&
+            (proofs.length === 0 ? (
+              <EmptyState
+                icon={ShieldCheck}
+                title="No payment proofs yet"
+                description="When a parent pays by transfer and sends a photo of the receipt, it comes here for you to check."
+              />
+            ) : (
+              <>
+                {waiting.length === 0 ? (
+                  <p className="rounded-2xl bg-slate-100 p-4 text-base font-bold">You have checked every proof.</p>
+                ) : (
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    {waiting.map((g, i) => proofCard(g, waiting.length > 1 ? `${i + 1} of ${waiting.length}` : undefined))}
+                  </div>
+                )}
+                {checked.length > 0 && (
+                  <>
+                    <h2 className="mb-3 mt-8 text-lg font-bold">Checked before</h2>
+                    <div className="grid gap-4 lg:grid-cols-2">{checked.slice(0, shownRows).map((g) => proofCard(g))}</div>
+                    {moreRows(checked.length)}
+                  </>
+                )}
+              </>
+            ))}
+
+          {tab === 'paid' && (
+            <>
+              <ResponsiveTable
+                rows={paidAccounts.slice(0, shownRows)}
+                rowKey={(a) => a.studentId}
+                onRowClick={(a) => setOpenStudentId(a.studentId)}
+                empty={<EmptyState icon={CreditCard} title="No one found" description="Students who have paid everything show here." />}
+                columns={[
+                  { key: 'student', header: 'Student', mobileRole: 'primary', render: studentCell },
+                  { key: 'class', header: 'Class', mobileRole: 'hidden', render: classOf },
+                  {
+                    key: 'paid',
+                    header: 'Paid',
+                    align: 'right',
+                    mobileRole: 'meta',
+                    render: (a) =>
+                      a.due === 0 ? (
+                        <span className="text-slate-600">Nothing to pay</span>
+                      ) : (
+                        <span className="font-bold tabular-nums text-emerald-700">{formatNaira(a.paid, symbol)}</span>
+                      ),
+                  },
+                ]}
+              />
+              {moreRows(paidAccounts.length)}
+            </>
+          )}
+
+          {tab === 'history' && (
+            <>
+              <ResponsiveTable
+                rows={visiblePayments.slice(0, shownRows)}
+                rowKey={(p) => p.id}
+                onRowClick={(p) => setReceiptPayment(p)}
+                empty={
+                  <EmptyState
+                    icon={Receipt}
+                    title="No receipts found"
+                    description={payments.length === 0 ? 'Each payment you record makes a receipt here.' : 'No receipt matches your search.'}
                   />
-                </div>
-              ),
-            },
-            {
-              key: 'method',
-              header: 'Method',
-              mobileRole: 'detail',
-              className: 'text-xs capitalize text-slate-600',
-              render: (p) => <span className="capitalize">{p.payment_method.replace('_', ' ')}</span>,
-            },
-            {
-              key: 'date',
-              header: 'Date',
-              mobileRole: 'detail',
-              className: 'text-xs text-slate-600 tabular-nums',
-              render: (p) => <span className="tabular-nums">{formatDateTime(p.paid_at)}</span>,
-            },
-            {
-              key: 'actions',
-              header: 'Receipt',
-              align: 'right',
-              mobileRole: 'actions',
-              render: (p) => (
-                <div className="inline-flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const file = await buildPaymentReceiptPdf({
-                        schoolName: activeSchool?.name || 'School Receipt',
-                        schoolAddress: activeSchool?.address,
-                        payment: p,
-                        currencySymbol: symbol,
-                      });
-                      downloadPdfFile(file);
-                    }}
-                    title="Download PDF receipt"
-                    aria-label="Download PDF receipt"
-                    className="inline-flex min-h-[44px] items-center gap-1 whitespace-nowrap rounded-lg bg-brand px-3 text-xs font-semibold text-white hover:bg-brand-hover md:min-h-[36px]"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>PDF</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const schoolName = activeSchool?.name || 'School Receipt';
-                      const file = await buildPaymentReceiptPdf({
-                        schoolName,
-                        schoolAddress: activeSchool?.address,
-                        payment: p,
-                        currencySymbol: symbol,
-                      });
-                      const studentName = p.student
-                        ? `${p.student.first_name} ${p.student.last_name}`.trim()
-                        : 'Student';
-                      const outcome = await sharePdfOnWhatsApp({
-                        file,
-                        title: `Fee Receipt · ${p.receipt_number}`,
-                        text: `${schoolName} Fee Receipt (${p.receipt_number}) for ${studentName}: ${formatNaira(p.amount, symbol)} verified.`,
-                        phone: p.student?.guardian_phone,
-                      });
-                      if (outcome === 'fallback') {
-                        notify('info', 'PDF downloaded', 'Attach the downloaded PDF receipt inside WhatsApp.');
-                      }
-                    }}
-                    title="Share receipt on WhatsApp"
-                    aria-label="Share receipt on WhatsApp"
-                    className="inline-flex min-h-[44px] items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 md:min-h-[36px]"
-                  >
-                    <MessageCircle className="h-3.5 w-3.5" />
-                    <span>WhatsApp</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setReceiptPayment(p)}
-                    className="inline-flex min-h-[44px] items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 md:min-h-[36px]"
-                  >
-                    <Receipt className="h-3.5 w-3.5" />
-                    <span>View</span>
-                  </button>
-                </div>
-              ),
-            },
-          ]}
-        />
+                }
+                columns={[
+                  {
+                    key: 'student',
+                    header: 'Student',
+                    mobileRole: 'primary',
+                    render: (p) => <span className="font-bold">{p.student ? `${p.student.first_name} ${p.student.last_name}` : 'Student'}</span>,
+                  },
+                  {
+                    key: 'date',
+                    header: 'Date',
+                    mobileRole: 'secondary',
+                    render: (p) => (
+                      <>
+                        {formatDate(p.paid_at)}
+                        <span className="md:hidden">, {METHOD_NAMES[p.payment_method] || p.payment_method}</span>
+                      </>
+                    ),
+                  },
+                  { key: 'method', header: 'How', mobileRole: 'hidden', render: (p) => METHOD_NAMES[p.payment_method] || p.payment_method },
+                  { key: 'number', header: 'Receipt', mobileRole: 'hidden', render: (p) => p.receipt_number },
+                  {
+                    key: 'amount',
+                    header: 'Amount',
+                    align: 'right',
+                    mobileRole: 'meta',
+                    render: (p) => (
+                      <>
+                        <span className="block text-base font-bold tabular-nums">{formatNaira(p.amount, symbol)}</span>
+                        {p.verification_status !== 'verified' && (
+                          <span className="block font-bold capitalize text-amber-700">{p.verification_status}</span>
+                        )}
+                      </>
+                    ),
+                  },
+                  {
+                    key: 'share',
+                    header: '',
+                    align: 'right',
+                    mobileRole: 'hidden',
+                    render: (p) => (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void shareReceipt(p);
+                        }}
+                        className={`${btnPlain} btn-small`}
+                      >
+                        <MessageCircle className="h-4 w-4" />
+                        WhatsApp
+                      </button>
+                    ),
+                  },
+                ]}
+              />
+              {moreRows(visiblePayments.length)}
+            </>
+          )}
+        </>
+      )}
+
+      {(fees.length > 0 || proofs.length > 0) && (
+        <StickyAction>
+          <button type="button" onClick={() => setPaying({})} className={waiting.length > 0 ? btnPlain : btnMain}>
+            <Plus className="h-5 w-5" />
+            Record a payment
+          </button>
+        </StickyAction>
       )}
 
       {/* Assign Fee Modal */}
-      <Modal open={assignModal} onClose={() => setAssignModal(false)} title="Assign Fee">
+      <Modal open={assignModal} onClose={() => setAssignModal(false)} title="Set a fee">
         <form onSubmit={handleAssignFee} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700">Who should get this fee?</label>
+            <label className="label">Who should get this fee?</label>
             <select
               required
               value={assignAudience}
               onChange={(e) => setAssignAudience(e.target.value as 'all' | 'nursery' | 'primary' | 'secondary' | 'class')}
-              className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+              className="field mt-1.5 w-full"
             >
               <option value="all">All students</option>
               <option value="nursery">Early years only (Crèche to Nursery)</option>
@@ -1481,12 +1442,12 @@ export function FeesPaymentsManagement() {
           </div>
           {assignAudience === 'class' && (
             <div>
-              <label className="block text-xs font-medium text-slate-700">Target Class</label>
+              <label className="label">Which class?</label>
               <select
                 required
                 value={assignClassId}
                 onChange={(e) => setAssignClassId(e.target.value)}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+                className="field mt-1.5 w-full"
               >
                 {classes.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -1497,7 +1458,7 @@ export function FeesPaymentsManagement() {
             </div>
           )}
           <div>
-            <label className="block text-xs font-medium text-slate-700">What is this fee for?</label>
+            <label className="label">What is this fee for?</label>
             <input
               type="text"
               required
@@ -1514,7 +1475,7 @@ export function FeesPaymentsManagement() {
                 }
               }}
               placeholder="e.g. Tuition Fee, PTA Levy, Bus Fee"
-              className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
+              className="field mt-1.5 w-full"
             />
             <datalist id="fee-name-suggestions">
               {categories.map((c) => (
@@ -1524,162 +1485,60 @@ export function FeesPaymentsManagement() {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700">Amount ({symbol})</label>
+              <label className="label">Amount ({symbol})</label>
               <input
                 type="number"
                 min={1}
                 required
                 value={assignAmount}
                 onChange={(e) => setAssignAmount(e.target.value)}
-                className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm tabular-nums"
+                className="field mt-1.5 w-full tabular-nums"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700">Due Date</label>
+              <label className="label">Pay before</label>
               <input
                 type="date"
                 value={assignDueDate}
                 onChange={(e) => setAssignDueDate(e.target.value)}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
+                className="field mt-1.5 w-full"
               />
             </div>
           </div>
-          <div className="rounded-lg border border-blue-100 bg-blue-50 px-3 py-2.5 text-xs font-medium text-blue-900">
-            Will create invoices for <span className="font-bold tabular-nums">{previewInvoiceCount}</span>{' '}
-            student{previewInvoiceCount === 1 ? '' : 's'}
-            {assignFeeName.trim() ? ' (skipping anyone who already has this fee this term).' : '.'} Children who join this group later get it automatically.
-          </div>
+          <p className="rounded-xl bg-slate-100 p-4 text-sm">
+            <span className="font-bold">
+              {previewInvoiceCount} {previewInvoiceCount === 1 ? 'student' : 'students'}
+            </span>{' '}
+            will get this fee. New students who join later get it too. Nobody gets it twice.
+          </p>
           {activeSchool && currentTerm && <FeeRulesList schoolId={activeSchool.id} termId={currentTerm.id} />}
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setAssignModal(false)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white disabled:opacity-50"
-            >
-              {saving ? 'Issuing...' : 'Issue Invoices'}
-            </button>
-          </div>
+          <button type="submit" disabled={saving} className="btn-main w-full">
+            {saving ? 'Saving...' : 'Set fee'}
+          </button>
         </form>
-      </Modal>
-
-      {/* Record Manual Bank Transfer / Cash Payment */}
-      <Modal
-        open={Boolean(manualPayFee)}
-        onClose={() => setManualPayFee(null)}
-        title="Record payment"
-        subtitle="Supports full and partial fee settlements with instant receipt generation."
-      >
-        {manualPayFee && (
-          <form onSubmit={handleRecordManualPayment} className="space-y-3.5">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
-              <p className="font-semibold text-slate-900">
-                {manualPayFee.student?.first_name} {manualPayFee.student?.last_name} ·{' '}
-                {manualPayFee.fee_category?.name}
-              </p>
-              <p className="mt-1 text-slate-700 tabular-nums">
-                Outstanding Balance:{' '}
-                {formatNaira(Number(manualPayFee.amount_due) - Number(manualPayFee.amount_paid), symbol)}
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700">Amount Paid ({symbol})</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={Math.max(1, Number(manualPayFee.amount_due) - Number(manualPayFee.amount_paid))}
-                  required
-                  value={payAmount}
-                  onChange={(e) => setPayAmount(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700">Payment Method</label>
-                <select
-                  value={payMethod}
-                  onChange={(e) => setPayMethod(e.target.value as 'bank_transfer' | 'cash' | 'pos')}
-                  className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
-                >
-                  <option value="bank_transfer">Bank Transfer</option>
-                  <option value="cash">Cash</option>
-                  <option value="pos">POS Terminal</option>
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Bank Teller / Transfer Reference</label>
-              <input
-                type="text"
-                value={payRef}
-                onChange={(e) => setPayRef(e.target.value)}
-                placeholder="e.g. GTB-TRF-948201"
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Payer Name</label>
-              <input
-                type="text"
-                value={paidByName}
-                onChange={(e) => setPaidByName(e.target.value)}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Notes</label>
-              <input
-                type="text"
-                value={payNotes}
-                onChange={(e) => setPayNotes(e.target.value)}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setManualPayFee(null)}
-                className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700"
-              >
-                <ShieldCheck className="h-4 w-4" />
-                <span>{saving ? 'Verifying...' : 'Confirm & Issue Receipt'}</span>
-              </button>
-            </div>
-          </form>
-        )}
       </Modal>
 
       <Modal
         open={feeCsvModal}
         onClose={() => setFeeCsvModal(false)}
-        title="Import Fees & Payments via CSV"
-        subtitle="Match students by admission_number. Creates missing invoices for the active term and records verified payments if amount_paid > 0."
+        title="Add fees from a file"
         size="lg"
       >
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+        <div className="space-y-6">
+          <section>
+            <h3 className="font-bold">1. Get the sheet and fill it in</h3>
+            <p className="mb-3 text-sm text-slate-600">Use each student&apos;s admission number. Money already paid is saved too.</p>
+            <button type="button" onClick={handleDownloadFeeCsvTemplate} className="btn-plain">
+              <Download className="h-5 w-5" />
+              Download the sheet
+            </button>
+          </section>
+          <section>
+            <h3 className="mb-3 font-bold">2. Choose your file</h3>
             <input
               type="file"
               accept=".csv,text/csv"
+              aria-label="Your file"
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (!file) return;
@@ -1687,73 +1546,35 @@ export function FeesPaymentsManagement() {
                 reader.onload = () => setFeeCsvRows(parseCsvText(String(reader.result || '')));
                 reader.readAsText(file);
               }}
-              className="block max-w-xs text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-blue-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-blue-700"
+              className="block w-full text-sm text-slate-600 file:mr-3 file:min-h-[48px] file:rounded-xl file:border-2 file:border-solid file:border-brand file:bg-white file:px-4 file:text-sm file:font-bold file:text-brand"
             />
-            <button
-              type="button"
-              onClick={handleDownloadFeeCsvTemplate}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Download CSV Template</span>
-            </button>
-          </div>
-
+          </section>
           {parsedFeeCsv.length > 0 && (
-            <>
-              <p className="text-xs font-semibold text-slate-700 tabular-nums">
-                {validFeeCsvRows.length} of {parsedFeeCsv.length} row(s) valid
+            <section>
+              <h3 className="font-bold">3. Check the list</h3>
+              <p className="text-sm font-bold text-emerald-700">
+                {validFeeCsvRows.length} of {parsedFeeCsv.length} ready
               </p>
-              <div className="max-h-60 overflow-auto rounded-lg border border-slate-200">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 font-semibold text-slate-600">
-                    <tr>
-                      <th className="px-3 py-2">Admission No</th>
-                      <th className="px-3 py-2">Fee for</th>
-                      <th className="px-3 py-2 text-right">Due</th>
-                      <th className="px-3 py-2 text-right">Paid</th>
-                      <th className="px-3 py-2">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {parsedFeeCsv.slice(0, 20).map((r) => (
-                      <tr key={r.index} className={r.valid ? '' : 'bg-red-50/60'}>
-                        <td className="px-3 py-2 font-mono">{r.adm || '—'}</td>
-                        <td className="px-3 py-2">{r.feeName || 'Missing fee name'}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{formatNaira(r.amountDue, symbol)}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{formatNaira(r.amountPaid, symbol)}</td>
-                        <td className="px-3 py-2 font-semibold">
-                          {r.valid ? (
-                            <span className="text-emerald-700">Ready</span>
-                          ) : (
-                            <span className="text-red-700">Invalid row</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
+              <ul className="mt-2 divide-y divide-slate-200 border-y border-slate-200">
+                {[...parsedFeeCsv.filter((r) => !r.valid), ...parsedFeeCsv.filter((r) => r.valid)].slice(0, 20).map((r) => (
+                  <li key={r.index} className="flex min-h-[56px] items-center justify-between gap-3 py-2">
+                    <span className="min-w-0">
+                      <span className="block font-bold">{r.adm || 'No admission number'}</span>
+                      <span className="block text-sm text-slate-600">
+                        {r.feeName || 'No fee name'}, {formatNaira(r.amountDue, symbol)}
+                        {Number(r.amountPaid) > 0 && `, paid ${formatNaira(r.amountPaid, symbol)}`}
+                      </span>
+                    </span>
+                    <span className={`shrink-0 text-sm font-bold ${r.valid ? 'text-emerald-700' : 'text-red-700'}`}>{r.valid ? 'Ready' : 'Needs fixing'}</span>
+                  </li>
+                ))}
+              </ul>
+              {parsedFeeCsv.length > 20 && <p className="mt-2 text-sm text-slate-600">And {parsedFeeCsv.length - 20} more.</p>}
+            </section>
           )}
-
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setFeeCsvModal(false)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={validFeeCsvRows.length === 0 || saving}
-              onClick={handleImportFeeCsv}
-              className="min-h-[40px] rounded-lg bg-brand px-4 text-xs font-semibold text-white disabled:opacity-50"
-            >
-              {saving ? 'Importing...' : `Import ${validFeeCsvRows.length} Valid Rows`}
-            </button>
-          </div>
+          <button type="button" disabled={validFeeCsvRows.length === 0 || saving} onClick={handleImportFeeCsv} className="btn-main w-full">
+            {saving ? 'Adding...' : validFeeCsvRows.length === 0 ? 'Add fees' : `Add ${validFeeCsvRows.length} ${validFeeCsvRows.length === 1 ? 'fee' : 'fees'}`}
+          </button>
         </div>
       </Modal>
 
@@ -1768,22 +1589,22 @@ export function FeesPaymentsManagement() {
       <Modal
         open={Boolean(previewProof)}
         onClose={() => setPreviewProof(null)}
-        title="Payment Proof Preview"
+        title="Transfer receipt"
         subtitle={
           previewProof
-            ? `${previewProof.proof.reference} · ${formatNaira(previewProof.proof.amount_claimed, symbol)}`
+            ? `${previewProof.proof.reference}, ${formatNaira(previewProof.proof.amount_claimed, symbol)}`
             : undefined
         }
         size="lg"
       >
         {previewProof && (
           <div className="space-y-4">
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+            <div className="overflow-hidden rounded-xl bg-slate-100">
               {previewProof.proof.proof_mime_type === 'application/pdf' ||
               previewProof.proof.proof_path.toLowerCase().endsWith('.pdf') ? (
                 <iframe
                   src={previewProof.url}
-                  title="Payment proof PDF"
+                  title="Transfer receipt"
                   className="h-[60vh] w-full bg-white"
                 />
               ) : (
@@ -1794,39 +1615,31 @@ export function FeesPaymentsManagement() {
                 />
               )}
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <a
-                href={previewProof.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[38px] items-center gap-1.5 font-semibold text-brand hover:underline"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-                <span>Open original file</span>
-              </a>
-              {previewProof.proof.status === 'pending' && (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRejectTarget(previewProof.proof);
-                      setRejectReason('');
-                    }}
-                    className="min-h-[40px] rounded-lg border border-red-200 bg-red-50 px-3.5 font-semibold text-red-700 hover:bg-red-100"
-                  >
-                    Reject
-                  </button>
-                  <button
-                    type="button"
-                    disabled={processingProofId === previewProof.proof.id}
-                    onClick={() => handleApproveProof(previewProof.proof)}
-                    className="min-h-[40px] rounded-lg bg-emerald-600 px-4 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                  >
-                    {processingProofId === previewProof.proof.id ? 'Recording...' : 'Record Payment'}
-                  </button>
-                </div>
-              )}
-            </div>
+            <a href={previewProof.url} target="_blank" rel="noopener noreferrer" className={textLink}>
+              Open it on its own
+            </a>
+            {previewProof.proof.status === 'pending' && (
+              <div className="flex flex-col gap-3">
+                <button
+                  type="button"
+                  disabled={processingProofId === previewProof.proof.id}
+                  onClick={() => handleApproveProof(previewProof.proof)}
+                  className="btn-main"
+                >
+                  {processingProofId === previewProof.proof.id ? 'Saving...' : 'Accept and make receipt'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRejectTarget(previewProof.proof);
+                    setRejectReason('');
+                  }}
+                  className="btn-plain btn-red"
+                >
+                  Say no
+                </button>
+              </div>
+            )}
           </div>
         )}
       </Modal>
@@ -1834,116 +1647,119 @@ export function FeesPaymentsManagement() {
       <Modal
         open={Boolean(rejectTarget)}
         onClose={() => setRejectTarget(null)}
-        title="Reject Payment Proof"
+        title="Say no to this receipt"
         subtitle={rejectTarget ? `Reference: ${rejectTarget.reference}` : undefined}
         size="sm"
       >
         <form onSubmit={handleRejectProof} className="space-y-4">
           <label className="block">
-            <span className="block text-xs font-semibold text-slate-700">Reason shown to parent *</span>
+            <span className="label">Tell the parent why</span>
             <textarea
               required
               rows={3}
               value={rejectReason}
               onChange={(e) => setRejectReason(e.target.value)}
-              placeholder="e.g. Transfer not yet received on our bank statement, or receipt is blurry."
-              className="mt-1 w-full rounded-lg border border-slate-200 p-3 text-sm"
+              placeholder="Such as: the money has not reached our bank"
+              className="field mt-1.5 w-full"
             />
           </label>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setRejectTarget(null)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-semibold text-slate-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={Boolean(processingProofId)}
-              className="min-h-[40px] rounded-lg bg-red-600 px-4 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-            >
-              {processingProofId ? 'Rejecting...' : 'Reject proof'}
-            </button>
-          </div>
+          <button type="submit" disabled={Boolean(processingProofId)} className="btn-danger w-full">
+            {processingProofId ? 'Sending...' : 'Say no and tell the parent'}
+          </button>
         </form>
       </Modal>
 
       <Modal
-        open={Boolean(actionMenuFee)}
-        onClose={() => setActionMenuFee(null)}
-        title={
-          actionMenuFee?.student
-            ? `${actionMenuFee.student.first_name} ${actionMenuFee.student.last_name}`.trim()
-            : 'Invoice actions'
-        }
-        subtitle={
-          actionMenuFee
-            ? `${actionMenuFee.fee_category?.name || 'School Fee'} · Balance ${formatNaira(
-                Math.max(0, Number(actionMenuFee.amount_due) - Number(actionMenuFee.amount_paid)),
-                symbol
-              )}`
-            : undefined
-        }
-        size="sm"
+        open={Boolean(openAccount)}
+        onClose={() => setOpenStudentId(null)}
+        title={openAccount ? nameOf(openAccount) : ''}
+        subtitle={openAccount ? classOf(openAccount) : undefined}
       >
-        {actionMenuFee && (() => {
-          const f = actionMenuFee;
-          const balance = Math.max(0, Number(f.amount_due) - Number(f.amount_paid));
-          const waHref = whatsappReminderHref(f);
+        {openAccount && (() => {
+          const a = openAccount;
+          const owing = a.fees.filter((f) => leftToPay(f) > 0);
+          const waHref = owing.length ? whatsappReminderHref(owing) : null;
+          const reminded = Math.max(0, ...a.fees.map((f) => f.reminder_count || 0));
+          const lastReminder = a.fees.map((f) => f.last_reminded_at).filter(Boolean).sort().pop();
           return (
-            <div className="space-y-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setActionMenuFee(null);
-                  setManualPayFee(f);
-                  setPayAmount(String(balance));
-                  setPayRef('');
-                  setPaidByName(f.student?.guardian_name || '');
-                  setPayNotes('');
-                }}
-                className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg bg-brand px-4 text-left text-sm font-semibold text-white hover:bg-brand-hover"
-              >
-                <Wallet className="h-4 w-4 shrink-0" />
-                <span>Record payment</span>
-              </button>
-              <button
-                type="button"
-                disabled={remindingId === f.id}
-                onClick={() => {
-                  setActionMenuFee(null);
-                  void handleSendReminder(f);
-                }}
-                className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg border border-slate-200 bg-white px-4 text-left text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
-              >
-                <Bell className="h-4 w-4 shrink-0 text-slate-500" />
-                <span>{remindingId === f.id ? 'Sending reminder...' : 'Send parent reminder'}</span>
-              </button>
-              {waHref && (
-                <a
-                  href={waHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => setActionMenuFee(null)}
-                  className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50 px-4 text-left text-sm font-medium text-emerald-800 hover:bg-emerald-100"
-                >
-                  <MessageCircle className="h-4 w-4 shrink-0" />
-                  <span>WhatsApp reminder</span>
-                </a>
+            <div>
+              <p className="text-sm text-slate-600">{a.left > 0 ? 'Left to pay' : 'Paid'}</p>
+              <p className="font-display text-[30px] font-bold leading-tight tracking-tight">{formatNaira(a.left > 0 ? a.left : a.paid, symbol)}</p>
+              {a.left > 0 && (
+                <div className="mt-2">
+                  <Meter label="Fees paid" value={a.paid} max={a.due} />
+                </div>
               )}
-              {onlinePaymentsEnabled && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActionMenuFee(null);
-                    void handleFlutterwaveCheckout(f);
-                  }}
-                  className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg border border-slate-200 bg-white px-4 text-left text-sm font-medium text-slate-800 hover:bg-slate-50"
-                >
-                  <CreditCard className="h-4 w-4 shrink-0 text-slate-500" />
-                  <span>Online payment</span>
-                </button>
+              <ul className="mt-4 divide-y divide-slate-200 border-y border-slate-200">
+                {a.fees.map((f) => {
+                  const left = leftToPay(f);
+                  const words = left > 0 ? dueWords(f.due_date, today) : null;
+                  return (
+                    <li key={f.id} className="flex items-start justify-between gap-3 py-3 text-sm">
+                      <span>
+                        <span className="block font-bold">{f.fee_category?.name || 'School fee'}</span>
+                        <span className="block text-slate-600">
+                          {[f.term?.name, `${formatNaira(f.amount_paid, symbol)} of ${formatNaira(f.amount_due, symbol)} paid`].filter(Boolean).join(', ')}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-right">
+                        <span className={`block font-bold ${left > 0 ? '' : 'text-emerald-700'}`}>
+                          {f.status === 'waived' ? 'Waived' : left > 0 ? formatNaira(left, symbol) : 'Paid'}
+                        </span>
+                        {words && <span className={words.late ? 'font-bold text-red-700' : 'text-slate-600'}>{words.text}</span>}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+              {owing.length > 0 && (
+                <div className="mt-5 grid gap-2.5">
+                  <button
+                    type="button"
+                    className={btnMain}
+                    onClick={() => {
+                      setOpenStudentId(null);
+                      setPaying({ studentId: a.studentId });
+                    }}
+                  >
+                    <Wallet className="h-5 w-5" />
+                    Record a payment
+                  </button>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button type="button" disabled={remindingId === a.studentId} onClick={() => void handleSendReminder(a)} className={btnPlain}>
+                      <Bell className="h-5 w-5" />
+                      {remindingId === a.studentId ? 'Sending...' : 'Remind'}
+                    </button>
+                    {waHref ? (
+                      <a href={waHref} target="_blank" rel="noopener noreferrer" className={btnPlain}>
+                        <MessageCircle className="h-5 w-5" />
+                        WhatsApp
+                      </a>
+                    ) : (
+                      <span className="self-center text-center text-sm text-slate-600">No phone number</span>
+                    )}
+                  </div>
+                  {onlinePaymentsEnabled &&
+                    owing.map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        className={btnPlain}
+                        onClick={() => {
+                          setOpenStudentId(null);
+                          void handleFlutterwaveCheckout(f);
+                        }}
+                      >
+                        <CreditCard className="h-5 w-5" />
+                        Pay {owing.length > 1 ? f.fee_category?.name || 'fee' : ''} online now
+                      </button>
+                    ))}
+                  <p className="text-center text-sm text-slate-600">
+                    {reminded > 0
+                      ? `Reminded ${reminded} time${reminded === 1 ? '' : 's'}, last on ${formatDate(lastReminder)}.`
+                      : 'Not reminded yet.'}
+                  </p>
+                </div>
               )}
             </div>
           );
@@ -1955,9 +1771,9 @@ export function FeesPaymentsManagement() {
         onClose={() => setRemindConfirmOpen(false)}
         onConfirm={handleBulkReminders}
         loading={bulkReminding}
-        title="Send fee reminders?"
-        message={`Send an in-app fee reminder to parents across ${Math.min(unpaidTargets.length, 50)} unpaid invoice${unpaidTargets.length === 1 ? '' : 's'} shown in this list?${unpaidTargets.length > 50 ? ' (Only the first 50 will be sent in this batch.)' : ''}`}
-        confirmLabel={`Send ${Math.min(unpaidTargets.length, 50)} reminder${Math.min(unpaidTargets.length, 50) === 1 ? '' : 's'}`}
+        title="Remind these parents?"
+        message={`The app sends a fee reminder to the parents of ${students(owingAccounts.length)}. Each one sees only what their own child owes.`}
+        confirmLabel="Send reminders"
       />
     </div>
   );

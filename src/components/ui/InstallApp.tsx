@@ -7,7 +7,7 @@ import { Modal } from './Primitives';
 function Step({ n, children }: { n: number; children: React.ReactNode }) {
   return (
     <li className="flex items-start gap-3">
-      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white">{n}</span>
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand text-xs font-bold text-white">{n}</span>
       <p className="pt-0.5 text-sm leading-relaxed text-slate-700">{children}</p>
     </li>
   );
@@ -24,13 +24,13 @@ function InstallHelpModal({ open, onClose }: { open: boolean; onClose: () => voi
               Open this page in <strong>Safari</strong> first. iPhones can only install from Safari.
             </li>
           )}
-          <Step n={1}>Tap the <Share className="mx-0.5 inline h-4 w-4 align-text-bottom text-blue-600" /> <strong>Share</strong> button in Safari.</Step>
-          <Step n={2}>Scroll down and tap <SquarePlus className="mx-0.5 inline h-4 w-4 align-text-bottom text-blue-600" /> <strong>Add to Home Screen</strong>.</Step>
+          <Step n={1}>Tap the <Share className="mx-0.5 inline h-4 w-4 align-text-bottom text-slate-900" /> <strong>Share</strong> button in Safari.</Step>
+          <Step n={2}>Scroll down and tap <SquarePlus className="mx-0.5 inline h-4 w-4 align-text-bottom text-slate-900" /> <strong>Add to Home Screen</strong>.</Step>
           <Step n={3}>Tap <strong>Add</strong>. The app icon now appears on your home screen.</Step>
         </ol>
       ) : (
         <ol className="space-y-4">
-          <Step n={1}>Tap the browser menu <MoreVertical className="mx-0.5 inline h-4 w-4 align-text-bottom text-blue-600" /> (three dots).</Step>
+          <Step n={1}>Tap the browser menu <MoreVertical className="mx-0.5 inline h-4 w-4 align-text-bottom text-slate-900" /> (three dots).</Step>
           <Step n={2}>Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.</Step>
           <Step n={3}>Confirm. The app icon now appears on your home screen.</Step>
         </ol>
@@ -70,16 +70,16 @@ export function InstallBanner() {
       <div
         role="region"
         aria-label="Install app"
-        className="no-print mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-slate-900"
+        className="no-print mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-100 p-4"
       >
         <div className="flex min-w-0 items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-brand">
             <Smartphone className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <p className="text-sm font-bold text-slate-900">Install {activeSchool?.name || 'the school'} app</p>
-            <p className="text-xs text-slate-600">
-              Open it from your home screen in one tap and get instant alerts for fees, attendance and results.
+            <p className="text-base font-bold">Install {activeSchool?.name || 'the school'} app</p>
+            <p className="text-sm text-slate-600">
+              Open it in one tap and get alerts about fees, attendance and results.
             </p>
           </div>
         </div>
@@ -87,7 +87,7 @@ export function InstallBanner() {
           <button
             type="button"
             onClick={() => void run()}
-            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700 sm:flex-none"
+            className="btn-plain flex-1 sm:flex-none"
           >
             <Download className="h-4 w-4" />
             <span>Install app</span>
@@ -95,7 +95,7 @@ export function InstallBanner() {
           <button
             type="button"
             onClick={dismiss}
-            className="inline-flex min-h-[44px] items-center gap-1 rounded-lg px-3 text-xs font-semibold text-slate-500 transition hover:bg-blue-100 hover:text-slate-800"
+            className="inline-flex min-h-[44px] items-center gap-1 rounded-lg px-3 text-sm font-semibold text-slate-700"
             aria-label="Remind me later"
           >
             <X className="h-4 w-4" />
@@ -127,9 +127,9 @@ export function InstallAppButton({
         <button
           type="button"
           onClick={() => void run()}
-          className="mx-auto mt-4 flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-3 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+          className="mx-auto mt-3 flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-3 text-sm font-semibold text-brand hover:underline"
         >
-          <Download className="h-4 w-4" />
+          <Download className="h-5 w-5" />
           <span>Install the app on this device</span>
         </button>
       ) : (
@@ -138,9 +138,9 @@ export function InstallAppButton({
           data-tour="install-app"
           onClick={() => void run()}
           title="Install app"
-          className={`flex min-h-[44px] w-full items-center gap-2 rounded-xl bg-blue-50 px-3 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 ${compact ? 'justify-center' : ''}`}
+          className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl bg-slate-100 px-3 text-sm font-semibold text-slate-900 transition hover:bg-slate-200 lg:bg-transparent lg:text-inherit lg:hover:bg-white/10 ${compact ? 'justify-center' : ''}`}
         >
-          <Download className="h-4 w-4 shrink-0" />
+          <Download className="h-5 w-5 shrink-0" />
           {!compact && <span>Install app</span>}
         </button>
       )}

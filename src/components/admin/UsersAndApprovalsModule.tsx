@@ -1,477 +1,268 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  Check,
-  Clock,
-  Crown,
-  RefreshCw,
-  ShieldCheck,
-  UserCheck,
-  UserX,
-  Users,
-  X,
-} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Users } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { fetchAllRows } from '../../lib/fetchAll';
 import { formatDate } from '../../lib/formatters';
 import { requireSupabase } from '../../lib/supabase';
 import type { Profile, SchoolMembership, UserRole } from '../../types/database';
-import {
-  Avatar,
-  EmptyState,
-  PageHeader,
-  SearchInput,
-  SkeletonRows,
-  StatCard,
-  StatusText,
-} from '../ui/Primitives';
+import { PageBand, StickyAction, SubPage, useIsDesktop } from '../layout/Band';
+import { btnMain, btnPlain } from '../ui/buttons';
+import { Chips } from '../ui/Chips';
+import { List, ListRow } from '../ui/ListRow';
+import { Avatar, ConfirmDialog, EmptyState, PageHeader, SearchInput, SkeletonRows } from '../ui/Primitives';
 import { useToast } from '../ui/Toast';
 
-type ViewTab = 'pending' | 'all';
+type View = 'waiting' | 'staff' | 'parents' | 'off';
 
-const ROLE_LABELS: Record<UserRole, string> = {
-  super_admin: 'Head Administrator',
-  school_admin: 'School Admin',
-  sub_admin: 'Sub-Admin',
-  teacher: 'Teacher',
-  parent: 'Parent / Guardian',
+const ROLES: Record<UserRole, { label: string; can: string }> = {
+  super_admin: { label: 'Head admin', can: 'Runs the whole school' },
+  school_admin: { label: 'Admin', can: 'Can do everything, including settings and money' },
+  sub_admin: { label: 'Assistant admin', can: 'Helps run the school, but cannot choose admins' },
+  teacher: { label: 'Teacher', can: 'Marks attendance and enters scores' },
+  parent: { label: 'Parent', can: 'Sees only their own children' },
 };
+
+const viewOf = (m: SchoolMembership): View =>
+  m.status === 'pending' ? 'waiting' : m.status !== 'active' ? 'off' : m.role === 'parent' ? 'parents' : 'staff';
+
+const nameOf = (m: SchoolMembership) => m.profile?.full_name || m.profile?.email || 'No name yet';
 
 export function UsersAndApprovalsModule() {
   const { activeSchool, activeMembership, user } = useAuth();
   const { notify } = useToast();
+  const desktop = useIsDesktop();
 
   const [loading, setLoading] = useState(true);
   const [memberships, setMemberships] = useState<SchoolMembership[]>([]);
-  const [tab, setTab] = useState<ViewTab>('pending');
+  const [view, setView] = useState<View | null>(null);
   const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState<string>('all');
-  const [draftRoles, setDraftRoles] = useState<Record<string, UserRole>>({});
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [role, setRole] = useState<UserRole>('parent');
+  const [confirmOff, setConfirmOff] = useState(false);
+  const [busy, setBusy] = useState(false);
 
-  const callerRole = activeMembership?.role;
-  const isFullAdmin = callerRole === 'super_admin' || callerRole === 'school_admin';
+  const isFullAdmin = activeMembership?.role === 'super_admin' || activeMembership?.role === 'school_admin';
+  const choices: UserRole[] = isFullAdmin ? ['parent', 'teacher', 'sub_admin', 'school_admin'] : ['parent', 'teacher'];
 
   const loadMemberships = useCallback(async () => {
     if (!activeSchool) return;
-    setLoading(true);
     try {
       const sb = requireSupabase();
-      const { data, error } = await sb
-        .from('school_memberships')
-        .select('id, school_id, user_id, role, status, created_at, profile:profiles(id, email, full_name, phone, avatar_url, is_active)')
-        .eq('school_id', activeSchool.id)
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
-
-      const normalized = ((data || []) as unknown as Array<
-        Omit<SchoolMembership, 'profile'> & { profile?: Profile | Profile[] | null }
-      >).map((row) => ({
+      const rows = await fetchAllRows(() =>
+        sb
+          .from('school_memberships')
+          .select('id, school_id, user_id, role, status, created_at, profile:profiles(id, email, full_name, phone, avatar_url, is_active)')
+          .eq('school_id', activeSchool.id)
+          .order('created_at', { ascending: false })
+          .order('id')
+      );
+      const list = (rows as unknown as Array<Omit<SchoolMembership, 'profile'> & { profile?: Profile | Profile[] | null }>).map((row) => ({
         ...row,
         profile: Array.isArray(row.profile) ? row.profile[0] : row.profile || undefined,
       }));
-
-      setMemberships(normalized);
-
-      const initialDrafts: Record<string, UserRole> = {};
-      normalized.forEach((m) => {
-        initialDrafts[m.id] = m.role;
-      });
-      setDraftRoles(initialDrafts);
-
-      // Default to "all" tab only if there are zero pending signups on initial load
-      if (normalized.every((m) => m.status !== 'pending')) {
-        setTab((prev) => (prev === 'pending' ? 'all' : prev));
-      }
+      setMemberships(list);
+      // Open on the people who need an answer, if there are any.
+      setView((v) => v ?? (list.some((m) => m.status === 'pending') ? 'waiting' : 'staff'));
     } catch (err) {
-      notify('error', 'Failed to load users', err instanceof Error ? err.message : undefined);
+      notify('error', 'Could not load the list', err instanceof Error ? err.message : 'Check your network and try again.');
     } finally {
       setLoading(false);
     }
   }, [activeSchool, notify]);
 
   useEffect(() => {
-    loadMemberships();
+    void loadMemberships();
   }, [loadMemberships]);
 
-  const handleMembershipUpdate = async (
-    member: SchoolMembership,
-    nextRole: UserRole,
-    nextStatus: SchoolMembership['status'],
-    successTitle: string
-  ) => {
-    setBusyId(member.id);
+  const counts = useMemo(() => {
+    const c: Record<View, number> = { waiting: 0, staff: 0, parents: 0, off: 0 };
+    memberships.forEach((m) => (c[viewOf(m)] += 1));
+    return c;
+  }, [memberships]);
+
+  const shown = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    // A search looks through everyone, so nobody is missed by being on the wrong list.
+    if (!q) return memberships.filter((m) => viewOf(m) === (view ?? 'staff'));
+    return memberships.filter((m) =>
+      [m.profile?.full_name, m.profile?.email, m.profile?.phone, ROLES[m.role].label].some((v) => v?.toLowerCase().includes(q))
+    );
+  }, [memberships, search, view]);
+
+  const person = memberships.find((m) => m.id === openId) || null;
+
+  const openPerson = (m: SchoolMembership) => {
+    setRole(m.role);
+    setOpenId(m.id);
+  };
+
+  const update = async (m: SchoolMembership, nextRole: UserRole, status: SchoolMembership['status'], done: string) => {
+    setBusy(true);
     try {
-      const sb = requireSupabase();
-      const { error } = await sb.rpc('manage_school_user_membership', {
-        p_membership_id: member.id,
+      const { error } = await requireSupabase().rpc('manage_school_user_membership', {
+        p_membership_id: m.id,
         p_new_role: nextRole,
-        p_new_status: nextStatus,
+        p_new_status: status,
       });
       if (error) throw error;
-      notify('success', successTitle, `${member.profile?.full_name || 'User'} is now ${ROLE_LABELS[nextRole]} (${nextStatus}).`);
+      notify('success', done);
       await loadMemberships();
+      window.history.back();
     } catch (err) {
-      notify('error', 'Action failed', err instanceof Error ? err.message : 'Unable to update membership.');
+      notify('error', 'Not saved', err instanceof Error ? err.message : 'Check your network and try again.');
     } finally {
-      setBusyId(null);
+      setBusy(false);
+      setConfirmOff(false);
     }
   };
 
-  const pendingList = useMemo(
-    () => memberships.filter((m) => m.status === 'pending'),
-    [memberships]
+  if (person) {
+    const name = nameOf(person);
+    const isHead = person.role === 'super_admin';
+    const isSelf = person.user_id === user?.id;
+    const isOtherAdmin = !isFullAdmin && (person.role === 'school_admin' || person.role === 'sub_admin');
+    const locked = isHead || isSelf || isOtherAdmin;
+    const pending = person.status === 'pending';
+    const active = person.status === 'active';
+
+    const main = locked ? null : (
+      <button
+        type="button"
+        disabled={busy || (active && role === person.role)}
+        onClick={() =>
+          void update(person, role, 'active', pending ? `${name} can now sign in` : active ? `${name} is now ${ROLES[role].label.toLowerCase()}` : `${name} can sign in again`)
+        }
+        className={btnMain}
+      >
+        {busy ? 'Saving...' : pending ? 'Let them in' : active ? 'Save' : 'Let them sign in again'}
+      </button>
+    );
+
+    return (
+      <SubPage key={person.id} id={`person-${person.id}`} onClose={() => setOpenId(null)}>
+        <PageHeader title={name} actions={desktop ? main : undefined} barActions={null} />
+        <div className="max-w-2xl">
+          <div className="flex items-center gap-4">
+            <Avatar name={name} src={person.profile?.avatar_url} />
+            <div className="min-w-0">
+              <p className="[overflow-wrap:anywhere]">{person.profile?.email || 'No email'}</p>
+              {person.profile?.phone && (
+                <a href={`tel:${person.profile.phone}`} className="inline-flex min-h-[44px] items-center font-bold text-brand underline underline-offset-4">
+                  {person.profile.phone}
+                </a>
+              )}
+              {person.created_at && <p className="text-sm text-slate-600">Signed up {formatDate(person.created_at)}</p>}
+            </div>
+          </div>
+
+          {locked ? (
+            <div className="mt-6 rounded-xl bg-slate-100 p-4">
+              <p className="font-bold">{ROLES[person.role].label}</p>
+              <p className="mt-0.5 text-sm text-slate-600">
+                {isSelf
+                  ? 'This is you. You cannot change your own access.'
+                  : isHead
+                  ? 'Nobody can change the head admin here.'
+                  : 'Only the head admin or an admin can change this person.'}
+              </p>
+            </div>
+          ) : (
+            <>
+              <fieldset className="mt-6">
+                <legend className="text-lg font-bold">{pending ? 'Let them in as' : 'They sign in as'}</legend>
+                <div className="mt-2 divide-y divide-slate-200 border-y border-slate-200">
+                  {choices.map((r) => (
+                    <label key={r} className="flex min-h-[64px] cursor-pointer items-center gap-3.5 py-2">
+                      <input type="radio" name="person-role" checked={role === r} onChange={() => setRole(r)} className="h-6 w-6 shrink-0 accent-[var(--brand)]" />
+                      <span>
+                        <span className="block font-bold">{ROLES[r].label}</span>
+                        <span className="block text-sm text-slate-600">{ROLES[r].can}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              {(pending || active) && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => (pending ? void update(person, person.role, 'rejected', `${name} was not let in`) : setConfirmOff(true))}
+                  className={`${btnPlain} btn-red mt-5 w-full sm:w-auto`}
+                >
+                  {pending ? 'Do not let them in' : 'Stop them signing in'}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+        {main && <StickyAction>{main}</StickyAction>}
+        <ConfirmDialog
+          open={confirmOff}
+          onClose={() => setConfirmOff(false)}
+          title={`Stop ${name} signing in?`}
+          message="Their records stay. You can let them in again at any time."
+          confirmLabel="Stop them"
+          onConfirm={() => void update(person, person.role, 'inactive', `${name} can no longer sign in`)}
+        />
+      </SubPage>
+    );
+  }
+
+  const chips = (onBand: boolean) => (
+    <Chips<View>
+      label="People"
+      value={view ?? 'staff'}
+      onBand={onBand}
+      onChange={(v) => {
+        setSearch('');
+        setView(v);
+      }}
+      options={[
+        { id: 'waiting', label: `Waiting ${counts.waiting}` },
+        { id: 'staff', label: `Staff ${counts.staff}` },
+        { id: 'parents', label: `Parents ${counts.parents}` },
+        ...(counts.off ? [{ id: 'off' as const, label: `Cannot sign in ${counts.off}` }] : []),
+      ]}
+    />
   );
-
-  const activeStaffCount = useMemo(
-    () =>
-      memberships.filter(
-        (m) =>
-          m.status === 'active' &&
-          (m.role === 'super_admin' ||
-            m.role === 'school_admin' ||
-            m.role === 'sub_admin' ||
-            m.role === 'teacher')
-      ).length,
-    [memberships]
-  );
-
-  const activeParentsCount = useMemo(
-    () => memberships.filter((m) => m.status === 'active' && m.role === 'parent').length,
-    [memberships]
-  );
-
-  const filteredList = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const base = tab === 'pending' ? pendingList : memberships;
-    return base.filter((m) => {
-      if (roleFilter !== 'all' && m.role !== roleFilter) return false;
-      if (!q) return true;
-      const name = m.profile?.full_name?.toLowerCase() || '';
-      const email = m.profile?.email?.toLowerCase() || '';
-      const phone = m.profile?.phone?.toLowerCase() || '';
-      return name.includes(q) || email.includes(q) || phone.includes(q) || m.role.includes(q);
-    });
-  }, [memberships, pendingList, roleFilter, search, tab]);
-
-  const assignableRoles: Array<{ value: UserRole; label: string }> = isFullAdmin
-    ? [
-        { value: 'parent', label: 'Parent / Guardian' },
-        { value: 'teacher', label: 'Teacher' },
-        { value: 'sub_admin', label: 'Sub-Admin' },
-        { value: 'school_admin', label: 'School Admin' },
-      ]
-    : [
-        { value: 'parent', label: 'Parent / Guardian' },
-        { value: 'teacher', label: 'Teacher' },
-      ];
-
-  const getStatusTone = (status: SchoolMembership['status']): 'success' | 'warning' | 'danger' | 'neutral' => {
-    if (status === 'active') return 'success';
-    if (status === 'pending') return 'warning';
-    if (status === 'rejected') return 'danger';
-    return 'neutral';
-  };
 
   return (
     <div>
-      <PageHeader
-        title="Approvals & User Roles"
-        subtitle="Manage portal access and assign Sub-Admin, Teacher, or Parent roles."
-        actions={
-          <button
-            type="button"
-            onClick={loadMemberships}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>Refresh</span>
-          </button>
-        }
-      />
-
-      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <StatCard
-          label="Pending Approvals"
-          value={pendingList.length}
-          meta="Signups awaiting review"
-          icon={Clock}
-          tone={pendingList.length > 0 ? 'amber' : 'slate'}
-        />
-        <StatCard
-          label="Active Admins & Teachers"
-          value={activeStaffCount}
-          meta="Head Administrator, Sub-Admins & Teachers"
-          icon={ShieldCheck}
-          tone="blue"
-        />
-        <StatCard
-          label="Active Parents"
-          value={activeParentsCount}
-          meta="Approved guardian portal accounts"
-          icon={UserCheck}
-          tone="emerald"
-        />
-      </div>
-
-      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="inline-flex rounded-lg bg-slate-100 p-1">
-          <button
-            type="button"
-            onClick={() => setTab('pending')}
-            className={`min-h-[38px] rounded-md px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-              tab === 'pending' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Pending Approvals ({pendingList.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('all')}
-            className={`min-h-[38px] rounded-md px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-              tab === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            All Users & Roles ({memberships.length})
-          </button>
-        </div>
-
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <SearchInput value={search} onChange={setSearch} placeholder="Search name, email, phone..." />
-          <select
-            value={roleFilter}
-            onChange={(e) => setRoleFilter(e.target.value)}
-            aria-label="Filter by role"
-            className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
-          >
-            <option value="all">All Roles</option>
-            <option value="super_admin">Head Administrator</option>
-            <option value="school_admin">School Admin</option>
-            <option value="sub_admin">Sub-Admin</option>
-            <option value="teacher">Teacher</option>
-            <option value="parent">Parent / Guardian</option>
-          </select>
-        </div>
+      <PageHeader title="Who can sign in" />
+      {!desktop && <PageBand>{chips(true)}</PageBand>}
+      <div className="mb-3 lg:mb-4 lg:flex lg:items-center lg:justify-between lg:gap-4">
+        {desktop && chips(false)}
+        <SearchInput value={search} onChange={setSearch} placeholder="Name, email or phone" />
       </div>
 
       {loading ? (
-        <SkeletonRows rows={5} cols={4} />
-      ) : filteredList.length === 0 ? (
+        <SkeletonRows rows={5} cols={2} />
+      ) : shown.length === 0 ? (
         <EmptyState
           icon={Users}
-          title={tab === 'pending' ? 'No pending signups' : 'No matching users'}
+          title={search ? 'Nobody found' : view === 'waiting' ? 'Nobody is waiting' : 'Nobody here yet'}
           description={
-            tab === 'pending'
-              ? 'All Teacher and Parent registration requests have been reviewed.'
-              : 'Try adjusting your search query or role filter.'
+            search
+              ? 'Check the spelling, or try their phone number.'
+              : view === 'waiting'
+              ? 'When a teacher or parent signs up, they wait here until you let them in.'
+              : 'People show here after they sign up and you let them in.'
           }
         />
-      ) : tab === 'pending' ? (
-        <div className="space-y-3">
-          {filteredList.map((member) => {
-            const selectedRole = draftRoles[member.id] || member.role;
-            const isBusy = busyId === member.id;
-            const canAssignTarget =
-              isFullAdmin || (selectedRole !== 'school_admin' && selectedRole !== 'sub_admin');
-
-            return (
-              <div
-                key={member.id}
-                className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="flex items-start gap-3">
-                  <Avatar name={member.profile?.full_name || 'User'} src={member.profile?.avatar_url} />
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-slate-900">
-                      {member.profile?.full_name || 'Pending User'}
-                    </p>
-                    <p className="text-xs text-slate-600">{member.profile?.email || member.user_id}</p>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-slate-500">
-                      <span>Requested: {ROLE_LABELS[member.role]}</span>
-                      {member.profile?.phone && <span>Phone: {member.profile.phone}</span>}
-                      {member.created_at && <span>Signed up: {formatDate(member.created_at)}</span>}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <select
-                    value={selectedRole}
-                    disabled={isBusy}
-                    onChange={(e) =>
-                      setDraftRoles((prev) => ({ ...prev, [member.id]: e.target.value as UserRole }))
-                    }
-                    aria-label="Approve as role"
-                    className="min-h-[42px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-800 focus:border-blue-600 focus:outline-none"
-                  >
-                    {assignableRoles.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        Approve as {opt.label}
-                      </option>
-                    ))}
-                  </select>
-
-                  <button
-                    type="button"
-                    disabled={isBusy || !canAssignTarget}
-                    onClick={() => handleMembershipUpdate(member, selectedRole, 'active', 'Account Approved')}
-                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
-                  >
-                    <Check className="h-3.5 w-3.5" />
-                    <span>{isBusy ? 'Saving...' : 'Approve'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => handleMembershipUpdate(member, member.role, 'rejected', 'Signup Declined')}
-                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                    <span>Decline</span>
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                <tr>
-                  <th className="px-4 py-3">User</th>
-                  <th className="px-4 py-3">Current Role</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Change Role</th>
-                  <th className="px-4 py-3 text-right">Access Control</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredList.map((member) => {
-                  const isUltimate = member.role === 'super_admin';
-                  const isSelf = member.user_id === user?.id;
-                  const targetIsProtectedAdmin =
-                    !isFullAdmin && (member.role === 'school_admin' || member.role === 'sub_admin');
-                  const locked = isUltimate || isSelf || targetIsProtectedAdmin;
-                  const draftRole = draftRoles[member.id] || member.role;
-                  const roleChanged = draftRole !== member.role;
-                  const isBusy = busyId === member.id;
-
-                  return (
-                    <tr key={member.id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3.5">
-                        <div className="flex items-center gap-3">
-                          <Avatar name={member.profile?.full_name || 'User'} src={member.profile?.avatar_url} size="sm" />
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-semibold text-slate-900">
-                              {member.profile?.full_name || 'School User'}
-                            </p>
-                            <p className="truncate text-xs text-slate-500">
-                              {member.profile?.email || member.user_id}
-                            </p>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-                          {isUltimate && <Crown className="h-3.5 w-3.5 text-amber-600" />}
-                          <span>{ROLE_LABELS[member.role]}</span>
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <StatusText
-                          tone={getStatusTone(member.status)}
-                          label={member.status.charAt(0).toUpperCase() + member.status.slice(1)}
-                        />
-                      </td>
-                      <td className="px-4 py-3.5">
-                        {locked ? (
-                          <span className="text-xs text-slate-500">
-                            {isUltimate
-                              ? 'Head Administrator (Protected)'
-                              : isSelf
-                              ? 'Current Session'
-                              : 'Managed by the Head Administrator'}
-                          </span>
-                        ) : (
-                          <div className="flex items-center gap-2">
-                            <select
-                              value={draftRole}
-                              disabled={isBusy}
-                              onChange={(e) =>
-                                setDraftRoles((prev) => ({
-                                  ...prev,
-                                  [member.id]: e.target.value as UserRole,
-                                }))
-                              }
-                              aria-label={`Role for ${member.profile?.full_name || 'user'}`}
-                              className="min-h-[38px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-800 focus:border-blue-600 focus:outline-none"
-                            >
-                              {assignableRoles.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                            {roleChanged && (
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() =>
-                                  handleMembershipUpdate(
-                                    member,
-                                    draftRole,
-                                    member.status === 'pending' ? 'active' : member.status,
-                                    'Role Updated'
-                                  )
-                                }
-                                className="min-h-[38px] rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
-                              >
-                                Save
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3.5 text-right">
-                        {!locked && (
-                          <div className="inline-flex items-center gap-2">
-                            {member.status === 'active' ? (
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() =>
-                                  handleMembershipUpdate(member, member.role, 'inactive', 'User Deactivated')
-                                }
-                                className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-                              >
-                                <UserX className="h-3.5 w-3.5 text-red-600" />
-                                <span>Deactivate</span>
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() =>
-                                  handleMembershipUpdate(member, draftRole, 'active', 'User Activated')
-                                }
-                                className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
-                              >
-                                <Check className="h-3.5 w-3.5" />
-                                <span>{member.status === 'pending' ? 'Approve' : 'Activate'}</span>
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <List columns>
+          {shown.map((m) => (
+            <ListRow
+              key={m.id}
+              lead={<Avatar name={nameOf(m)} src={m.profile?.avatar_url} />}
+              title={nameOf(m)}
+              detail={m.user_id === user?.id ? `${ROLES[m.role].label}, you` : ROLES[m.role].label}
+              side={m.status === 'pending' ? 'Waiting' : m.status === 'active' ? undefined : m.status === 'rejected' ? 'Not let in' : 'Turned off'}
+              sideTone={m.status === 'pending' ? 'warn' : 'neutral'}
+              onClick={() => openPerson(m)}
+            />
+          ))}
+        </List>
       )}
     </div>
   );

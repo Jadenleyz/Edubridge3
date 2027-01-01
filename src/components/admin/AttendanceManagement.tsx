@@ -1,31 +1,24 @@
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  AlertTriangle,
-  BellRing,
-  CalendarCheck,
-  TrendingUp,
-} from 'lucide-react';
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Bell, CalendarCheck, CalendarDays, CalendarX, ChevronRight } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { formatDate } from '../../lib/formatters';
+import { remindLabel, teacherReminders, type ReminderTeacher } from '../../lib/attendanceReminder';
+import { fetchAllRows } from '../../lib/fetchAll';
+import { todayLine } from '../../lib/greeting';
+import { takeSearchHandoff } from '../../lib/searchHandoff';
+import { localIsoDate } from '../../lib/today';
 import { requireSupabase } from '../../lib/supabase';
 import type { AttendanceRecord, SchoolClass, Student } from '../../types/database';
-import { EmptyState, ErrorState, PageHeader, ResponsiveTable, SkeletonRows, StatCard, StatusText } from '../ui/Primitives';
+import { Meter, SubPage, useIsDesktop } from '../layout/Band';
+import { Avatar, EmptyState, ErrorState, PageHeader, ResponsiveTable, SkeletonRows } from '../ui/Primitives';
+import { barIcon, btnPlain, textLink } from '../ui/buttons';
 import { useToast } from '../ui/Toast';
 import { ExportButton } from '../ui/ExportButton';
 import { AttendanceRoster } from '../shared/AttendanceRoster';
 import {
   confirmDiscard,
   isValidSchoolDay,
+  isHere,
   nearestSchoolDay,
   useUnsavedChangesWarning,
   type AttendanceStatus,
@@ -33,9 +26,17 @@ import {
 
 type ViewMode = 'overview' | 'register' | 'monthly';
 
-export function AttendanceManagement() {
+type DayRecord = Pick<AttendanceRecord, 'student_id' | 'class_id' | 'attendance_date' | 'status'>;
+const TREND_DAYS = 10;
+const shortDay = (iso: string) => {
+  const d = new Date(`${iso}T12:00:00`);
+  return `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${d.getDate()}`;
+};
+
+export function AttendanceManagement({ onOpenStudent }: { onOpenStudent?: (student: Student) => void } = {}) {
   const { activeSchool, user, currentTerm } = useAuth();
   const { notify } = useToast();
+  const desktop = useIsDesktop();
 
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [selectedClassId, setSelectedClassId] = useState('');
@@ -48,14 +49,22 @@ export function AttendanceManagement() {
   const [submittedFlag, setSubmittedFlag] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [notifiedFlag, setNotifiedFlag] = useState(false);
-  useUnsavedChangesWarning(dirty);
+  useUnsavedChangesWarning(dirty && viewMode === 'register');
 
   const [monthlyRows, setMonthlyRows] = useState<
     Array<{ student: Student; present: number; absent: number; late: number; excused: number; pct: number }>
   >([]);
 
   // Overview analytics state
-  const [overviewRecords, setOverviewRecords] = useState<AttendanceRecord[]>([]);
+  const [dateRows, setDateRows] = useState<DayRecord[]>([]);
+  const [recentRows, setRecentRows] = useState<DayRecord[]>([]);
+  const [teachers, setTeachers] = useState<ReminderTeacher[]>([]);
+  const [reminding, setReminding] = useState(false);
+  const [remindedAt, setRemindedAt] = useState<string | null>(null);
+  const [allMarked, setAllMarked] = useState(false);
+  const [allAbsent, setAllAbsent] = useState(false);
+  const oftenRef = useRef<HTMLElement>(null);
+  const [handoff] = useState(() => takeSearchHandoff('attendance'));
   const [allStudents, setAllStudents] = useState<Student[]>([]);
   const [overviewLoading, setOverviewLoading] = useState(true);
 
@@ -78,41 +87,68 @@ export function AttendanceManagement() {
     if (list.length > 0 && !selectedClassId) setSelectedClassId(list[0].id);
   }, [activeSchool, selectedClassId]);
 
-  const loadOverview = useCallback(async (quiet?: boolean) => {
+  const loadDay = useCallback(async () => {
     if (!activeSchool) return;
-    if (quiet !== true) setOverviewLoading(true);
+    const rows = await fetchAllRows(() =>
+      requireSupabase()
+        .from('attendance')
+        .select('student_id, class_id, attendance_date, status')
+        .eq('school_id', activeSchool.id)
+        .eq('attendance_date', date)
+        .order('id')
+    );
+    setDateRows(rows as DayRecord[]);
+  }, [activeSchool, date]);
+
+  const loadOverview = useCallback(async () => {
+    if (!activeSchool) return;
     setLoadError(null);
     try {
       const sb = requireSupabase();
-      const startDate = new Date();
-      startDate.setDate(startDate.getDate() - 29);
-      const fromIso = startDate.toISOString().slice(0, 10);
-
-      const [studRes, attRes] = await Promise.all([
-        sb
-          .from('students')
-          .select('*, class:classes(id, name, arm)')
-          .eq('school_id', activeSchool.id)
-          .eq('status', 'active')
-          .order('last_name'),
-        sb
-          .from('attendance')
-          .select('*')
-          .eq('school_id', activeSchool.id)
-          .gte('attendance_date', fromIso)
-          .order('attendance_date', { ascending: true }),
+      const [studentRows, teacherRes] = await Promise.all([
+        fetchAllRows(() =>
+          sb
+            .from('students')
+            .select('*, class:classes(id, name, arm)')
+            .eq('school_id', activeSchool.id)
+            .eq('status', 'active')
+            .order('last_name')
+            .order('id')
+        ),
+        sb.from('teachers').select('id, user_id, first_name, last_name').eq('school_id', activeSchool.id).eq('is_active', true),
+        loadDay(),
       ]);
-      if (studRes.error) throw studRes.error;
-      if (attRes.error) throw attRes.error;
-      setAllStudents((studRes.data as Student[]) || []);
-      setOverviewRecords((attRes.data as AttendanceRecord[]) || []);
+      setAllStudents(studentRows as unknown as Student[]);
+      setTeachers((teacherRes.data as ReminderTeacher[]) || []);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Unable to load attendance overview.');
+      setLoadError(err instanceof Error ? err.message : 'Check your connection and try again.');
     } finally {
       setOverviewLoading(false);
     }
-  }, [activeSchool]);
-  useLiveRefresh(() => loadOverview(true));
+  }, [activeSchool, loadDay]);
+  useLiveRefresh(() => loadDay().catch(() => undefined));
+
+  // The last weeks are only for the side lists, so they load after the day itself and never block it.
+  const schoolId = activeSchool?.id;
+  useEffect(() => {
+    if (!schoolId || viewMode !== 'overview') return;
+    let active = true;
+    const from = new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10);
+    fetchAllRows(() =>
+      requireSupabase()
+        .from('attendance')
+        .select('student_id, class_id, attendance_date, status')
+        .eq('school_id', schoolId)
+        .gte('attendance_date', from)
+        .order('attendance_date', { ascending: false })
+        .order('id')
+    )
+      .then((rows) => active && setRecentRows(rows as DayRecord[]))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [schoolId, viewMode]);
 
   const loadRegister = useCallback(async () => {
     if (!activeSchool || !selectedClassId) {
@@ -234,6 +270,7 @@ export function AttendanceManagement() {
   }, [loadClasses]);
 
   useEffect(() => {
+    if (viewMode !== 'register') setDirty(false);
     if (viewMode === 'overview') void loadOverview();
     else if (viewMode === 'register') void loadRegister();
     else void loadMonthly();
@@ -261,7 +298,7 @@ export function AttendanceManagement() {
     if (!next) return;
     if (!isValidSchoolDay(next, { start: currentTerm?.start_date, end: currentTerm?.end_date })) {
       const clamped = nearestSchoolDay(next);
-      notify('info', 'Valid school days only', `Weekends and out-of-term dates are skipped. Showing ${clamped}.`);
+      notify('info', 'Not a school day', 'That day is a weekend or outside this term. The nearest school day is shown.');
       if (confirmDiscard(dirty)) setDate(clamped);
       return;
     }
@@ -325,25 +362,19 @@ export function AttendanceManagement() {
       notify(
         'success',
         'Attendance saved',
-        notifyAbsentParents ? 'Register recorded and absence alerts sent to parents.' : 'Attendance register saved.'
+        notifyAbsentParents ? 'Parents of absent students have been told.' : undefined
       );
     } catch (err) {
       persistLocalDraft(marks, notes);
       notify(
         'error',
-        'Saved locally — retry when online',
-        err instanceof Error ? err.message : 'Unable to reach the server.'
+        'Not saved yet',
+        'Your marks are kept on this phone. Try again when you have internet.'
       );
     } finally {
       setSaving(false);
     }
   };
-
-  // Overview derived analytics
-  const dateRows = useMemo(
-    () => overviewRecords.filter((r) => r.attendance_date === date),
-    [date, overviewRecords]
-  );
 
   const byClassOnDate = useMemo(() => {
     return classes.map((cls) => {
@@ -369,364 +400,141 @@ export function AttendanceManagement() {
   }, [allStudents, classes, dateRows]);
 
   const trendData = useMemo(() => {
-    const byDay = new Map<string, { present: number; late: number; excused: number; total: number }>();
-    for (const r of overviewRecords) {
-      const cur = byDay.get(r.attendance_date) || { present: 0, late: 0, excused: 0, total: 0 };
-      cur.total += 1;
-      if (r.status === 'present') cur.present += 1;
-      if (r.status === 'late') cur.late += 1;
-      if (r.status === 'excused') cur.excused += 1;
-      byDay.set(r.attendance_date, cur);
+    const byDay = new Map<string, { here: number; total: number }>();
+    for (const r of recentRows) {
+      const day = byDay.get(r.attendance_date) || { here: 0, total: 0 };
+      day.total += 1;
+      if (isHere(r.status)) day.here += 1;
+      byDay.set(r.attendance_date, day);
     }
-    return Array.from(byDay.entries())
+    return [...byDay.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
-      .slice(-14)
-      .map(([d, v]) => ({
-        date: d.slice(5),
-        rate: v.total > 0 ? Math.round(((v.present + v.late + v.excused) / v.total) * 100) : 0,
-        total: v.total,
-      }));
-  }, [overviewRecords]);
+      .slice(-TREND_DAYS)
+      .map(([day, v]) => ({ date: day, rate: Math.round((v.here / v.total) * 100) }));
+  }, [recentRows]);
 
-  const lowAttendanceStudents = useMemo(() => {
-    const byStudent = new Map<string, { present: number; late: number; excused: number; absent: number; total: number }>();
-    for (const r of overviewRecords) {
-      const cur = byStudent.get(r.student_id) || { present: 0, late: 0, excused: 0, absent: 0, total: 0 };
-      cur.total += 1;
-      cur[r.status] += 1;
-      byStudent.set(r.student_id, cur);
-    }
-    const list: Array<{ student: Student; pct: number; absent: number; late: number; total: number }> = [];
-    for (const st of allStudents) {
-      const stat = byStudent.get(st.id);
-      if (!stat || stat.total === 0) continue;
-      const pct = Math.round(((stat.present + stat.late + stat.excused) / stat.total) * 100);
-      if (pct < 80 || stat.absent >= 3) {
-        list.push({ student: st, pct, absent: stat.absent, late: stat.late, total: stat.total });
-      }
-    }
-    return list.sort((a, b) => a.pct - b.pct || b.absent - a.absent).slice(0, 20);
-  }, [allStudents, overviewRecords]);
+  const oftenAbsent = useMemo(() => {
+    const days = new Map<string, number>();
+    recentRows.forEach((r) => r.status === 'absent' && days.set(r.student_id, (days.get(r.student_id) || 0) + 1));
+    return allStudents
+      .map((student) => ({ student, absent: days.get(student.id) || 0 }))
+      .filter((r) => r.absent >= 3)
+      .sort((a, b) => b.absent - a.absent);
+  }, [allStudents, recentRows]);
 
-  const schoolRateToday = useMemo(() => {
-    if (dateRows.length === 0) return null;
-    const good = dateRows.filter((r) => r.status !== 'absent').length;
-    return Math.round((good / dateRows.length) * 100);
-  }, [dateRows]);
+  // "See who" on the Today page lands on the list of names.
+  const showAbsentRef = useRef(handoff?.view === 'absent');
+  useEffect(() => {
+    if (!showAbsentRef.current || oftenAbsent.length === 0) return;
+    showAbsentRef.current = false;
+    window.setTimeout(() => oftenRef.current?.scrollIntoView({ block: 'start' }), 50);
+  }, [oftenAbsent.length]);
+
+  const backToOverview = () => {
+    setViewMode('overview');
+    setLoadError(null);
+  };
+  useEffect(() => setRemindedAt(null), [date]);
 
   const absentCount = students.filter((st) => marks[st.id] === 'absent').length;
-  const isSaved = submittedFlag && !dirty;
   const canNotify = absentCount > 0 && !notifiedFlag;
 
-  return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Attendance"
-        subtitle="Track attendance by class and date, review trends, spot low attendance, and export PDF or CSV."
-        helpId="admin-take-attendance"
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex rounded-lg bg-slate-200/70 p-1">
-              {(
-                [
-                  { id: 'overview', label: 'Overview' },
-                  { id: 'register', label: 'Daily register' },
-                  { id: 'monthly', label: 'Monthly' },
-                ] as const
-              ).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setViewMode(t.id)}
-                  className={`min-h-[38px] whitespace-nowrap rounded-md px-3 text-xs font-semibold ${
-                    viewMode === t.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-          </div>
+  const className = (c: SchoolClass) => `${c.name} ${c.arm}`.trim();
+  const isToday = date === localIsoDate();
+  const withStudents = byClassOnDate.filter((r) => r.enrolled > 0);
+  const unmarked = withStudents.filter((r) => r.marked === 0);
+  const marked = withStudents.filter((r) => r.marked > 0);
+  const reminders = teacherReminders(unmarked.map((r) => r.classObj), teachers);
+  const selectedClass = classes.find((c) => c.id === selectedClassId);
+  const shownMarked = allMarked ? marked : marked.slice(0, desktop ? 8 : 4);
+  const longDate = (iso: string) => todayLine(null, new Date(`${iso}T12:00:00`));
+
+  const sendReminders = async () => {
+    if (!activeSchool) return;
+    setReminding(true);
+    const sb = requireSupabase();
+    // One at a time, so a teacher whose account is closed does not stop the others.
+    const results = await Promise.all(
+      reminders.map((r) =>
+        sb
+          .from('notifications')
+          .insert({
+            school_id: activeSchool.id,
+            user_id: r.userId,
+            category: 'absence',
+            title: 'Attendance not taken yet',
+            message: r.message,
+            link_path: '/attendance',
+          })
+          .then(
+            ({ error }) => !error,
+            () => false
+          )
+      )
+    );
+    setReminding(false);
+    const sent = results.filter(Boolean).length;
+    if (sent === 0) {
+      notify('error', 'Reminder not sent', 'Check your connection and try again.');
+      return;
+    }
+    const at = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    setRemindedAt(at);
+    notify(
+      'success',
+      `Reminder sent to ${sent} teacher${sent === 1 ? '' : 's'}`,
+      sent < results.length ? `${results.length - sent} could not be reached.` : undefined
+    );
+  };
+
+  const openRegister = (classId: string) => {
+    setSelectedClassId(classId);
+    setViewMode('register');
+  };
+
+  const chooseDate = (
+    <input
+      type="date"
+      aria-label="School day"
+      value={date}
+      min={currentTerm?.start_date?.slice(0, 10) || undefined}
+      max={currentTerm?.end_date?.slice(0, 10) || undefined}
+      onChange={(e) => handleDateChange(e.target.value)}
+      onClick={(e) => {
+        try {
+          e.currentTarget.showPicker();
+        } catch {
+          /* older browsers open it themselves */
         }
-      />
+      }}
+      className={desktop ? 'field !w-[170px] font-bold' : 'absolute inset-0 h-full w-full cursor-pointer opacity-0'}
+    />
+  );
+  const dateInBar = (
+    <span className={`relative ${barIcon}`}>
+      <CalendarDays className="h-6 w-6" />
+      {chooseDate}
+    </span>
+  );
 
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4">
-        <div className="flex flex-wrap items-center gap-2.5">
-          {viewMode !== 'overview' && (
-            <select
-              value={selectedClassId}
-              onChange={(e) => { if (confirmDiscard(dirty)) setSelectedClassId(e.target.value); }}
-              className="min-h-[42px] rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800"
-            >
-              {classes.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} {c.arm}
-                </option>
-              ))}
-            </select>
-          )}
-          <input
-            type="date"
-            aria-label="School day"
-            value={date}
-            min={currentTerm?.start_date?.slice(0, 10) || undefined}
-            max={currentTerm?.end_date?.slice(0, 10) || undefined}
-            onChange={(e) => handleDateChange(e.target.value)}
-            className="min-h-[42px] rounded-lg border border-slate-200 px-3 text-sm text-slate-800"
-          />
-          {viewMode === 'register' && (
-            <StatusText
-              tone={submittedFlag ? 'success' : 'warning'}
-              label={submittedFlag ? 'Submitted' : 'Draft'}
-            />
-          )}
-        </div>
-
-        <div className="flex items-center gap-2">
-          {viewMode === 'overview' && (
-            <ExportButton
-              label="Attendance"
-              title={`Attendance Overview · ${date}`}
-              filename={`attendance-overview-${date}`}
-              load={() => ({
-                headers: ['Class', 'Enrolled', 'Marked', 'Present', 'Absent', 'Late', 'Excused', 'Rate %'],
-                rows: byClassOnDate.map((row) => [
-                  `${row.classObj.name} ${row.classObj.arm}`,
-                  row.enrolled,
-                  row.marked,
-                  row.present,
-                  row.absent,
-                  row.late,
-                  row.excused,
-                  row.pct === null ? '—' : `${row.pct}%`,
-                ]),
-              })}
-            />
-          )}
-          {viewMode === 'monthly' && (
-            <ExportButton
-              label="Monthly"
-              title={`Monthly Attendance · ${date.slice(0, 7)}`}
-              filename={`monthly-attendance-${date.slice(0, 7)}`}
-              load={() => ({
-                headers: ['Admission No', 'Student', 'Present', 'Absent', 'Late', 'Excused', 'Attendance %'],
-                rows: monthlyRows.map((r) => [
-                  r.student.admission_number,
-                  `${r.student.first_name} ${r.student.last_name}`,
-                  r.present,
-                  r.absent,
-                  r.late,
-                  r.excused,
-                  `${r.pct}%`,
-                ]),
-              })}
-            />
-          )}
-        </div>
-      </div>
-
-      {loadError ? (
-        <ErrorState
-          message={loadError}
-          onRetry={() => (viewMode === 'overview' ? loadOverview() : viewMode === 'register' ? loadRegister() : loadMonthly())}
+  if (viewMode === 'register' && selectedClass) {
+    return (
+      <SubPage id="attendance-class" onClose={backToOverview}>
+        <PageHeader
+          title={className(selectedClass)}
+          subtitle={`Attendance, ${longDate(date)}`}
+          barActions={dateInBar}
+          actions={chooseDate}
         />
-      ) : viewMode === 'overview' ? (
-        overviewLoading ? (
-          <SkeletonRows rows={5} cols={4} />
-        ) : (
-          <div className="space-y-5">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <StatCard
-                label={`School Rate (${formatDate(date)})`}
-                value={schoolRateToday === null ? '—' : `${schoolRateToday}%`}
-                icon={CalendarCheck}
-                tone={schoolRateToday !== null && schoolRateToday < 80 ? 'amber' : 'emerald'}
-              />
-              <StatCard
-                label="Marked Records"
-                value={dateRows.length}
-                meta={`of ${allStudents.length} active students`}
-                icon={CalendarCheck}
-                tone="blue"
-              />
-              <StatCard
-                label="Absent on Date"
-                value={dateRows.filter((r) => r.status === 'absent').length}
-                icon={AlertTriangle}
-                tone="red"
-              />
-              <StatCard
-                label="Low Attendance (<80%)"
-                value={lowAttendanceStudents.length}
-                meta="Last 30 days"
-                icon={TrendingUp}
-                tone={lowAttendanceStudents.length > 0 ? 'amber' : 'slate'}
-              />
-            </div>
-
-            {/* Trend chart */}
-            <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-              <h2 className="text-sm font-semibold text-slate-900">Attendance Percentage Trend</h2>
-              <p className="mt-0.5 text-xs text-slate-500">Last 14 recorded school days</p>
-              {trendData.length === 0 ? (
-                <p className="py-10 text-center text-xs text-slate-500">
-                  No attendance data recorded in the last 30 days yet.
-                </p>
-              ) : (
-                <div className="mt-4 h-56 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={trendData} margin={{ top: 6, right: 12, left: -16, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                      <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#64748b' }} />
-                      <YAxis domain={[0, 100]} unit="%" tick={{ fontSize: 11, fill: '#64748b' }} />
-                      <Tooltip formatter={(val) => [`${val}%`, 'Attendance']} />
-                      <Area type="monotone" dataKey="rate" stroke="#0f2547" fill="#dbeafe" strokeWidth={2} />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-            </section>
-
-            {/* Attendance by class & date */}
-            <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-              <h2 className="mb-3 text-sm font-semibold text-slate-900">
-                Attendance by Class · {formatDate(date)}
-              </h2>
-              <ResponsiveTable
-                rows={byClassOnDate}
-                rowKey={(r) => r.classObj.id}
-                empty={
-                  <EmptyState
-                    icon={CalendarCheck}
-                    title="No classes found"
-                    description="Create classes first to track school-wide attendance."
-                  />
-                }
-                columns={[
-                  {
-                    key: 'class',
-                    header: 'Class',
-                    mobileRole: 'primary',
-                    render: (r) => (
-                      <span className="font-semibold text-slate-900">
-                        {r.classObj.name} {r.classObj.arm}
-                      </span>
-                    ),
-                  },
-                  {
-                    key: 'rate',
-                    header: 'Rate',
-                    align: 'right',
-                    mobileRole: 'meta',
-                    render: (r) => (
-                      <span className="font-bold text-slate-900 tabular-nums">
-                        {r.pct === null ? 'Not marked' : `${r.pct}%`}
-                      </span>
-                    ),
-                  },
-                  {
-                    key: 'counts',
-                    header: 'P / A / L / E',
-                    mobileRole: 'secondary',
-                    render: (r) =>
-                      r.marked > 0 ? (
-                        <span className="text-xs text-slate-600 tabular-nums">
-                          {r.present} P · {r.absent} A · {r.late} L · {r.excused} E
-                        </span>
-                      ) : (
-                        <span className="text-xs text-slate-400">Pending ({r.enrolled} students)</span>
-                      ),
-                  },
-                  {
-                    key: 'action',
-                    header: 'Action',
-                    align: 'right',
-                    mobileRole: 'actions',
-                    render: (r) => (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedClassId(r.classObj.id);
-                          setViewMode('register');
-                        }}
-                        className="min-h-[36px] rounded-lg border border-slate-200 px-3 text-xs font-semibold text-brand hover:bg-blue-50"
-                      >
-                        {r.marked > 0 ? 'Edit register' : 'Take register'}
-                      </button>
-                    ),
-                  },
-                ]}
-              />
-            </section>
-
-            {/* Low attendance watch list */}
-            <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-semibold text-slate-900">Students with Low Attendance</h2>
-                  <p className="text-xs text-slate-500">Below 80% attendance or 3+ absences in the last 30 days</p>
-                </div>
-              </div>
-              {lowAttendanceStudents.length === 0 ? (
-                <p className="rounded-lg bg-emerald-50 px-3.5 py-3 text-xs font-medium text-emerald-800">
-                  No students flagged for low attendance right now.
-                </p>
-              ) : (
-                <ResponsiveTable
-                  rows={lowAttendanceStudents}
-                  rowKey={(r) => r.student.id}
-                  columns={[
-                    {
-                      key: 'student',
-                      header: 'Student',
-                      mobileRole: 'primary',
-                      render: (r) => (
-                        <span className="font-semibold text-slate-900">
-                          {r.student.first_name} {r.student.last_name}
-                        </span>
-                      ),
-                    },
-                    {
-                      key: 'class',
-                      header: 'Class',
-                      mobileRole: 'secondary',
-                      render: (r) => (
-                        <span className="text-xs text-slate-600">
-                          {r.student.class ? `${r.student.class.name} ${r.student.class.arm}` : '—'}
-                        </span>
-                      ),
-                    },
-                    {
-                      key: 'rate',
-                      header: 'Rate',
-                      align: 'right',
-                      mobileRole: 'meta',
-                      render: (r) => (
-                        <span className="font-bold text-red-700 tabular-nums">{r.pct}%</span>
-                      ),
-                    },
-                    {
-                      key: 'absent',
-                      header: 'Absent',
-                      align: 'right',
-                      mobileRole: 'detail',
-                      render: (r) => <span className="text-xs text-slate-700 tabular-nums">{r.absent} of {r.total}</span>,
-                    },
-                  ]}
-                />
-              )}
-            </section>
-          </div>
-        )
-      ) : loading ? (
-        <SkeletonRows rows={6} cols={4} />
-      ) : viewMode === 'register' ? (
-        students.length === 0 ? (
+        {loadError ? (
+          <ErrorState message={loadError} onRetry={loadRegister} />
+        ) : loading ? (
+          <SkeletonRows rows={6} cols={2} />
+        ) : students.length === 0 ? (
           <EmptyState
             icon={CalendarCheck}
             title="No students in this class yet"
-            description="Add active students to this class to start taking daily attendance."
+            description="Add students to this class first."
             helpId="admin-take-attendance"
           />
         ) : (
@@ -738,20 +546,16 @@ export function AttendanceManagement() {
             submitted={submittedFlag}
             saving={saving}
             onChangeMark={(studentId, next) => {
-              setMarks((prev) => {
-                const updated = { ...prev, [studentId]: next };
-                persistLocalDraft(updated, notes);
-                return updated;
-              });
+              const updated = { ...marks, [studentId]: next };
+              setMarks(updated);
+              persistLocalDraft(updated, notes);
               setDirty(true);
               setNotifiedFlag(false);
             }}
             onChangeNote={(studentId, note) => {
-              setNotes((prev) => {
-                const updated = { ...prev, [studentId]: note };
-                persistLocalDraft(marks, updated);
-                return updated;
-              });
+              const updated = { ...notes, [studentId]: note };
+              setNotes(updated);
+              persistLocalDraft(marks, updated);
               setDirty(true);
             }}
             onMarkAllPresent={() => {
@@ -762,93 +566,300 @@ export function AttendanceManagement() {
               setNotifiedFlag(false);
             }}
             onSave={() => void handleSaveAttendance(false)}
-            statusLabel={notifiedFlag ? 'Saved · parents notified' : 'Register saved'}
-            extraDesktopActions={
-              isSaved && canNotify ? (
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleSaveAttendance(true)}
-                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
-                >
-                  <BellRing className="h-4 w-4" />
-                  <span>Notify absent parents</span>
-                </button>
-              ) : null
-            }
-            extraMobileActions={
-              isSaved && canNotify
-                ? [{ label: 'Notify absent', onClick: () => void handleSaveAttendance(true), primary: true }]
-                : []
+            savedText={notifiedFlag ? 'Attendance saved and parents told' : 'Attendance saved'}
+            savedAction={
+              canNotify
+                ? {
+                    label: absentCount === 1 ? 'Tell the absent student’s parent' : `Tell parents of the ${absentCount} absent`,
+                    onClick: () => void handleSaveAttendance(true),
+                  }
+                : null
             }
           />
-        )
-      ) : (
-        <ResponsiveTable
-          rows={monthlyRows}
-          rowKey={(row) => row.student.id}
-          empty={
-            <EmptyState
-              icon={CalendarCheck}
-              title="No attendance records for this month"
-              description="Mark daily registers to build monthly attendance summaries."
-            />
-          }
-          columns={[
-            {
-              key: 'student',
-              header: 'Student',
-              mobileRole: 'primary',
-              render: (row) => `${row.student.first_name} ${row.student.last_name}`,
-            },
-            {
-              key: 'adm',
-              header: 'Admission No.',
-              mobileRole: 'secondary',
-              className: 'font-mono text-xs text-slate-600',
-              render: (row) => <span className="font-mono text-xs text-slate-500">{row.student.admission_number}</span>,
-            },
-            {
-              key: 'pct',
-              header: 'Rate %',
-              align: 'right',
-              mobileRole: 'meta',
-              render: (row) => (
-                <span className={`font-bold tabular-nums ${row.pct < 80 ? 'text-red-700' : 'text-slate-900'}`}>
-                  {row.pct}%
-                </span>
-              ),
-            },
-            {
-              key: 'present',
-              header: 'Present',
-              align: 'right',
-              mobileRole: 'detail',
-              render: (row) => <span className="font-medium text-emerald-700 tabular-nums">{row.present}</span>,
-            },
-            {
-              key: 'absent',
-              header: 'Absent',
-              align: 'right',
-              mobileRole: 'detail',
-              render: (row) => <span className="font-medium text-red-700 tabular-nums">{row.absent}</span>,
-            },
-            {
-              key: 'late',
-              header: 'Late',
-              align: 'right',
-              mobileRole: 'detail',
-              render: (row) => <span className="font-medium text-amber-700 tabular-nums">{row.late}</span>,
-            },
-            {
-              key: 'excused',
-              header: 'Excused',
-              align: 'right',
-              mobileRole: 'detail',
-              render: (row) => <span className="font-medium text-blue-700 tabular-nums">{row.excused}</span>,
-            },
-          ]}
+        )}
+      </SubPage>
+    );
+  }
+
+  if (viewMode === 'monthly') {
+    const month = new Date(`${date}T12:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+    return (
+      <SubPage id="attendance-month" onClose={backToOverview}>
+        <PageHeader title="Month report" subtitle={month} barActions={dateInBar} actions={chooseDate} />
+        <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+          <label className="label min-w-[200px] flex-1 sm:max-w-xs">
+            Class
+            <select value={selectedClassId} onChange={(e) => setSelectedClassId(e.target.value)} className="field mt-1.5">
+              {classes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {className(c)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <ExportButton
+            label="Download"
+            title={`Attendance, ${selectedClass ? className(selectedClass) : ''}, ${month}`}
+            filename={`monthly-attendance-${date.slice(0, 7)}`}
+            load={() => ({
+              headers: ['Admission No', 'Student', 'Present', 'Absent', 'Late', 'Excused', 'Attendance %'],
+              rows: monthlyRows.map((r) => [
+                r.student.admission_number,
+                `${r.student.first_name} ${r.student.last_name}`,
+                r.present,
+                r.absent,
+                r.late,
+                r.excused,
+                `${r.pct}%`,
+              ]),
+            })}
+          />
+        </div>
+        {loadError ? (
+          <ErrorState message={loadError} onRetry={loadMonthly} />
+        ) : loading ? (
+          <SkeletonRows rows={6} cols={3} />
+        ) : (
+          <ResponsiveTable
+            rows={monthlyRows}
+            rowKey={(row) => row.student.id}
+            empty={<EmptyState icon={CalendarCheck} title="No students in this class yet" description="Choose another class." />}
+            columns={[
+              { key: 'student', header: 'Student', mobileRole: 'primary', render: (row) => <strong>{row.student.first_name} {row.student.last_name}</strong> },
+              {
+                key: 'summary',
+                header: '',
+                headerClassName: 'hidden',
+                className: 'hidden',
+                mobileRole: 'secondary',
+                render: (row) =>
+                  row.present + row.absent + row.late + row.excused === 0
+                    ? 'Not marked this month'
+                    : [
+                        `${row.absent} absent`,
+                        row.late && `${row.late} late`,
+                        row.excused && `${row.excused} excused`,
+                      ]
+                        .filter(Boolean)
+                        .join(', '),
+              },
+              { key: 'present', header: 'Present', align: 'right', mobileRole: 'hidden', render: (row) => row.present },
+              { key: 'absent', header: 'Absent', align: 'right', mobileRole: 'hidden', render: (row) => row.absent },
+              { key: 'late', header: 'Late', align: 'right', mobileRole: 'hidden', render: (row) => row.late },
+              { key: 'excused', header: 'Excused', align: 'right', mobileRole: 'hidden', render: (row) => row.excused },
+              {
+                key: 'pct',
+                header: 'Attendance',
+                align: 'right',
+                mobileRole: 'meta',
+                render: (row) =>
+                  row.present + row.absent + row.late + row.excused === 0 ? null : (
+                    <span className={`text-base font-bold tabular-nums ${row.pct < 80 ? 'text-red-700' : ''}`}>{row.pct}%</span>
+                  ),
+              },
+            ]}
+          />
+        )}
+      </SubPage>
+    );
+  }
+
+  const exportDay = (
+    <ExportButton
+      label="Download"
+      title={`Attendance, ${longDate(date)}`}
+      filename={`attendance-overview-${date}`}
+      load={() => ({
+        headers: ['Class', 'Enrolled', 'Marked', 'Present', 'Absent', 'Late', 'Excused', 'Rate %'],
+        rows: byClassOnDate.map((row) => [
+          className(row.classObj),
+          row.enrolled,
+          row.marked,
+          row.present,
+          row.absent,
+          row.late,
+          row.excused,
+          row.pct === null ? '' : `${row.pct}%`,
+        ]),
+      })}
+    />
+  );
+
+  return (
+    <div>
+      <PageHeader
+        title="Attendance"
+        subtitle={currentTerm ? `${longDate(date)}, ${currentTerm.name}` : longDate(date)}
+        barActions={dateInBar}
+        actions={
+          <>
+            {chooseDate}
+            <button type="button" onClick={() => setViewMode('monthly')} className={btnPlain}>
+              Month report
+            </button>
+          </>
+        }
+      />
+      {loadError ? (
+        <ErrorState message={loadError} onRetry={() => void loadOverview()} />
+      ) : overviewLoading ? (
+        <SkeletonRows rows={5} cols={2} />
+      ) : withStudents.length === 0 ? (
+        <EmptyState
+          icon={CalendarCheck}
+          title="No classes with students yet"
+          description="Make your classes and add students first. Then attendance shows here."
+          helpId="admin-take-attendance"
         />
+      ) : (
+        <div className="grid gap-x-12 gap-y-9 lg:grid-cols-2 [&>*]:min-w-0">
+          <div className="space-y-9">
+            <section>
+              <h2 className="text-lg font-bold">{unmarked.length ? 'Not marked yet' : 'All classes are marked'}</h2>
+              {unmarked.length === 0 && <p className="mt-1 text-sm text-slate-600">Nothing is left to do for this day.</p>}
+              <ul className="divide-y divide-slate-200">
+                {unmarked.map((r) => {
+                  const teacher = teachers.find((t) => t.id === r.classObj.class_teacher_id);
+                  return (
+                    <li key={r.classObj.id}>
+                      <button
+                        type="button"
+                        onClick={() => openRegister(r.classObj.id)}
+                        className="flex min-h-[72px] w-full items-center gap-3.5 py-3 text-left hover:bg-slate-50"
+                      >
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent text-on-accent">
+                          <CalendarX className="h-5 w-5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-base font-bold">{className(r.classObj)}</span>
+                          <span className="block text-sm text-slate-600">
+                            {teacher ? `${teacher.first_name} ${teacher.last_name}` : 'No form teacher'}, {r.enrolled} student
+                            {r.enrolled === 1 ? '' : 's'}
+                          </span>
+                        </span>
+                        <ChevronRight className="h-5 w-5 shrink-0 text-slate-500" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              {isToday && unmarked.length > 0 && (
+                <>
+                  {reminders.length > 0 && (
+                    <button type="button" disabled={reminding} onClick={() => void sendReminders()} className={`${btnPlain} mt-3 w-full`}>
+                      <Bell className="h-5 w-5" />
+                      {reminding ? 'Sending...' : remindedAt ? 'Remind again' : remindLabel(reminders.length)}
+                    </button>
+                  )}
+                  <p className="mt-2 text-sm text-slate-600">
+                    {remindedAt
+                      ? `Reminder sent at ${remindedAt}.`
+                      : reminders.length === 0
+                      ? 'These classes have no form teacher to remind. Choose one under Classes.'
+                      : ''}
+                  </p>
+                </>
+              )}
+            </section>
+
+            {marked.length > 0 && (
+              <section>
+                <div className="flex min-h-[44px] items-center justify-between gap-3">
+                  <h2 className="text-lg font-bold">Marked</h2>
+                  {marked.length > shownMarked.length || allMarked ? (
+                    <button type="button" onClick={() => setAllMarked((v) => !v)} className={textLink}>
+                      {allMarked ? 'Show fewer' : `See all ${marked.length}`}
+                    </button>
+                  ) : null}
+                </div>
+                <ul className="divide-y divide-slate-200">
+                  {shownMarked.map((r) => {
+                    const here = r.present + r.late;
+                    const others = [
+                      r.absent && `${r.absent} absent`,
+                      r.late && `${r.late} late`,
+                      r.excused && `${r.excused} excused`,
+                    ].filter(Boolean);
+                    return (
+                      <li key={r.classObj.id}>
+                        <button type="button" onClick={() => openRegister(r.classObj.id)} className="block w-full py-3.5 text-left hover:bg-slate-50">
+                          <span className="mb-2 flex items-baseline justify-between gap-3">
+                            <span className="text-base font-bold">{className(r.classObj)}</span>
+                            <span className="text-sm text-slate-600">{[`${here} of ${r.marked}`, ...others].join(', ')}</span>
+                          </span>
+                          <Meter label={`${className(r.classObj)}, students here`} value={here} max={r.marked} />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            )}
+          </div>
+
+          <div className="space-y-9">
+            {trendData.length > 1 && (
+              <section>
+                <h2 className="mb-2 text-lg font-bold">Last {trendData.length} school days</h2>
+                <ul className="space-y-3.5">
+                  {trendData.map((d) => (
+                    <li key={d.date} className={`flex items-center gap-3 text-sm ${d.date === localIsoDate() ? 'font-bold' : ''}`}>
+                      <span className="w-16 shrink-0">{d.date === localIsoDate() ? 'Today' : shortDay(d.date)}</span>
+                      <Meter
+                        tone={d.date === localIsoDate() ? 'accent' : 'brand'}
+                        label={`Attendance on ${longDate(d.date)}`}
+                        value={d.rate}
+                        max={100}
+                      />
+                      <span className="w-11 shrink-0 text-right font-bold tabular-nums">{d.rate}%</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            <section ref={oftenRef} className="scroll-mt-24">
+              <h2 className="text-lg font-bold">Often absent</h2>
+              <p className="text-sm text-slate-600">
+                {oftenAbsent.length ? '3 or more days in the last two weeks' : 'No student has missed 3 or more days in the last two weeks.'}
+              </p>
+              <ul className="divide-y divide-slate-200">
+                {(allAbsent ? oftenAbsent : oftenAbsent.slice(0, 6)).map((r) => {
+                  const name = `${r.student.first_name} ${r.student.last_name}`;
+                  return (
+                    <li key={r.student.id}>
+                      <button
+                        type="button"
+                        onClick={() => onOpenStudent?.(r.student)}
+                        className="flex min-h-[68px] w-full items-center gap-3 py-3 text-left hover:bg-slate-50"
+                      >
+                        <Avatar name={name} src={r.student.photo_url} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-base font-bold">{name}</span>
+                          <span className="block text-sm text-slate-600">{r.student.class ? className(r.student.class) : 'No class'}</span>
+                        </span>
+                        <span className="shrink-0 text-sm font-bold text-red-700">{r.absent} days</span>
+                        <ChevronRight className="h-5 w-5 shrink-0 text-slate-500" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              {oftenAbsent.length > 6 && (
+                <button type="button" onClick={() => setAllAbsent((v) => !v)} className={textLink}>
+                  {allAbsent ? 'Show fewer' : `See all ${oftenAbsent.length}`}
+                </button>
+              )}
+            </section>
+            <section className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5">
+              {!desktop && (
+                <button type="button" onClick={() => setViewMode('monthly')} className={btnPlain}>
+                  Month report
+                </button>
+              )}
+              {exportDay}
+            </section>
+          </div>
+        </div>
       )}
     </div>
   );

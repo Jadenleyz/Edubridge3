@@ -10,13 +10,13 @@ export function SchoolMark({
 }: {
   name?: string;
   logoUrl?: string | null;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'sm' | 'md' | 'lg' | 'xl';
   tone?: 'gold' | 'navy';
 }) {
   const live = useOptionalSchool();
   const resolvedName = name || live?.school.name || SCHOOL.name;
   const resolvedLogo = logoUrl !== undefined ? logoUrl : live?.school.logoUrl || SCHOOL.logoUrl;
-  const dim = size === 'lg' ? 'h-14 w-14 text-xl' : size === 'sm' ? 'h-9 w-9 text-sm' : 'h-11 w-11 text-base';
+  const dim = size === 'xl' ? 'h-16 w-16 text-2xl' : size === 'lg' ? 'h-14 w-14 text-xl' : size === 'sm' ? 'h-9 w-9 text-sm' : 'h-11 w-11 text-base';
   if (resolvedLogo) {
     return (
       <img
@@ -31,7 +31,7 @@ export function SchoolMark({
     <div
       aria-hidden="true"
       className={`${dim} flex shrink-0 items-center justify-center rounded-xl font-display font-bold ${
-        tone === 'gold' ? 'bg-accent text-brand' : 'bg-brand text-accent-light'
+        tone === 'gold' ? 'bg-accent text-on-accent' : 'bg-brand text-accent-light'
       }`}
     >
       {schoolInitials(resolvedName)}

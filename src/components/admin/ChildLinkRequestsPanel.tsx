@@ -4,7 +4,8 @@ import { useAuth } from '../../context/AuthContext';
 import { formatDateTime } from '../../lib/formatters';
 import { requireSupabase } from '../../lib/supabase';
 import type { GuardianLinkRequest, SchoolClass } from '../../types/database';
-import { EmptyState, Modal, SkeletonRows, StatusText } from '../ui/Primitives';
+import { List, ListRow } from '../ui/ListRow';
+import { EmptyState, Modal, SkeletonRows } from '../ui/Primitives';
 import { useToast } from '../ui/Toast';
 
 interface Props {
@@ -75,7 +76,7 @@ export function ChildLinkRequestsPanel({ onCountChange, onApproved }: Props) {
       setRequests(list);
       onCountChange?.(list.filter((r) => r.status === 'pending').length);
     } catch (err) {
-      notify('error', 'Could not load child requests', getErrMsg(err));
+      notify('error', 'The requests did not load', getErrMsg(err));
     } finally {
       setLoading(false);
     }
@@ -115,12 +116,12 @@ export function ChildLinkRequestsPanel({ onCountChange, onApproved }: Props) {
         'success',
         decision === 'approved'
           ? req.is_new_student || !req.student_id
-            ? 'Student registered & linked'
-            : 'Child linked'
-          : 'Request rejected',
+            ? 'Child added to the school'
+            : 'Child added'
+          : 'Request turned down',
         decision === 'approved'
-          ? 'The parent can now view this child in their portal. Both sides were notified.'
-          : 'The parent has been notified.'
+          ? 'The parent can see this child now.'
+          : 'The parent has been told.'
       );
       setRejectTarget(null);
       setRejectNote('');
@@ -128,7 +129,7 @@ export function ChildLinkRequestsPanel({ onCountChange, onApproved }: Props) {
       await loadRequests();
       if (decision === 'approved') onApproved?.();
     } catch (err) {
-      notify('error', 'Could not update request', getErrMsg(err));
+      notify('error', 'Nothing was changed', getErrMsg(err));
     } finally {
       setBusyId(null);
     }
@@ -140,85 +141,71 @@ export function ChildLinkRequestsPanel({ onCountChange, onApproved }: Props) {
     return (
       <EmptyState
         icon={Inbox}
-        title="No child requests yet"
-        description="When parents sign up with an invitation link and request to add their child, requests will appear here for approval."
+        title="No one is waiting"
+        description="When a parent asks to add a child, it shows here for you to accept."
       />
     );
   }
 
+  const waiting = requests.filter((r) => r.status === 'pending');
+  const done = requests.filter((r) => r.status !== 'pending');
+  const describe = (req: GuardianLinkRequest) => {
+    const isNew = Boolean(req.is_new_student || !req.student_id);
+    const cls = req.student?.class || req.requested_class;
+    return {
+      isNew,
+      child: req.student
+        ? `${req.student.first_name} ${req.student.last_name}`.trim()
+        : `${req.first_name || ''} ${req.surname}`.trim(),
+      facts: [
+        cls ? `${cls.name} ${cls.arm}`.trim() : '',
+        !isNew && req.admission_number && req.admission_number !== 'NEW' ? req.admission_number : '',
+        req.requested_gender ? (req.requested_gender === 'female' ? 'girl' : 'boy') : '',
+      ]
+        .filter(Boolean)
+        .join(', '),
+    };
+  };
+
   return (
-    <div className="space-y-3">
-      {requests.map((req) => {
-        const isNewStudent = Boolean(req.is_new_student || !req.student_id);
-        const studentName = req.student
-          ? `${req.student.first_name} ${req.student.last_name}`.trim()
-          : `${req.first_name || ''} ${req.surname}`.trim();
-        const classText = req.student?.class
-          ? `${req.student.class.name} ${req.student.class.arm}`.trim()
-          : req.requested_class
-            ? `${req.requested_class.name} ${req.requested_class.arm}`.trim()
-            : '';
-        const isPending = req.status === 'pending';
-
-        return (
-          <div key={req.id} className="rounded-xl border border-slate-200 bg-white p-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-sm font-bold text-slate-900">
-                    {req.parent?.full_name || 'Parent'}
-                  </p>
-                  <StatusText
-                    tone={req.status === 'approved' ? 'success' : req.status === 'rejected' ? 'danger' : 'warning'}
-                    label={req.status === 'approved' ? 'Approved' : req.status === 'rejected' ? 'Rejected' : 'Pending'}
-                  />
-                  {isNewStudent && (
-                    <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
-                      New child · will register on approve
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-600">
-                  {req.parent?.email}
-                  {req.parent?.phone ? ` · ${req.parent.phone}` : ''}
+    <div>
+      <h2 className="text-xl font-bold">Waiting for you</h2>
+      {waiting.length === 0 ? (
+        <p className="mt-3 rounded-xl bg-slate-100 p-4 text-slate-700">No one is waiting.</p>
+      ) : (
+        <ul className="divide-y divide-slate-200 lg:grid lg:grid-cols-2 lg:gap-x-12 lg:divide-y-0">
+          {waiting.map((req) => {
+            const { isNew, child, facts } = describe(req);
+            return (
+              <li key={req.id} className="py-4 lg:border-b lg:border-slate-200">
+                <p className="text-lg font-bold">{child}</p>
+                {facts && <p className="text-sm text-slate-600">{facts}</p>}
+                <p className="mt-2">
+                  Asked by <strong>{req.parent?.full_name || 'a parent'}</strong>, {req.relationship.toLowerCase()}
                 </p>
-                <p className="text-xs text-slate-800">
-                  Requested child: <span className="font-semibold">{studentName}</span>{' '}
-                  {!isNewStudent && req.admission_number && req.admission_number !== 'NEW' && (
-                    <span className="font-mono text-slate-500">({req.admission_number})</span>
-                  )}
-                  {classText ? ` · ${classText}` : ''}
-                  {req.requested_gender ? ` · ${req.requested_gender === 'female' ? 'Female' : 'Male'}` : ''} · As{' '}
-                  <span className="font-medium">{req.relationship}</span>
+                <p className="text-sm text-slate-600 [overflow-wrap:anywhere]">
+                  {[req.parent?.phone, req.parent?.email, formatDateTime(req.created_at)].filter(Boolean).join(', ')}
                 </p>
-                <p className="text-[11px] text-slate-500 tabular-nums">Submitted {formatDateTime(req.created_at)}</p>
-                {req.admin_notes && (
-                  <p className="text-xs text-slate-600">Note: {req.admin_notes}</p>
-                )}
-              </div>
-
-              {isPending && (
-                <div className="flex flex-wrap items-center gap-2">
+                {isNew && <p className="mt-2 text-sm font-bold text-amber-700">Not in your student list yet</p>}
+                <div className="mt-3 grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     disabled={busyId === req.id}
                     onClick={() => {
-                      if (isNewStudent) {
+                      if (isNew) {
                         setApproveTarget(req);
                         setApproveClassId(req.requested_class_id || '');
                         setApproveGender(
-                          req.requested_gender === 'female' || req.requested_gender === 'male'
-                            ? req.requested_gender
-                            : 'male'
+                          req.requested_gender === 'female' || req.requested_gender === 'male' ? req.requested_gender : 'male'
                         );
                       } else {
                         void handleDecision(req, 'approved');
                       }
                     }}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    className={req === waiting[0] ? 'btn-main' : 'btn-plain'}
                   >
-                    <Check className="h-3.5 w-3.5" />
-                    <span>{isNewStudent ? 'Register & approve' : 'Approve'}</span>
+                    <Check className="h-5 w-5" />
+                    <span>Accept</span>
                   </button>
                   <button
                     type="button"
@@ -227,26 +214,46 @@ export function ChildLinkRequestsPanel({ onCountChange, onApproved }: Props) {
                       setRejectTarget(req);
                       setRejectNote('');
                     }}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                    className="btn-plain btn-red"
                   >
-                    <X className="h-3.5 w-3.5" />
-                    <span>Reject</span>
+                    <X className="h-5 w-5" />
+                    <span>Say no</span>
                   </button>
                 </div>
-              )}
-            </div>
-          </div>
-        );
-      })}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {done.length > 0 && (
+        <>
+          <h2 className="mt-8 text-xl font-bold">Answered</h2>
+          <List columns>
+            {done.map((req) => {
+              const { child, facts } = describe(req);
+              return (
+                <ListRow
+                  key={req.id}
+                  title={child}
+                  detail={[facts, `asked by ${req.parent?.full_name || 'a parent'}`, req.admin_notes].filter(Boolean).join(', ')}
+                  side={req.status === 'approved' ? 'Accepted' : 'Not accepted'}
+                  sideTone={req.status === 'approved' ? 'good' : 'bad'}
+                />
+              );
+            })}
+          </List>
+        </>
+      )}
 
       <Modal
         open={Boolean(approveTarget)}
         onClose={() => setApproveTarget(null)}
-        title="Register & approve child"
+        title="Accept this child"
         subtitle={
           approveTarget
             ? `${approveTarget.first_name || ''} ${approveTarget.surname}`.trim() +
-              ` · Requested by ${approveTarget.parent?.full_name || 'Parent'}`
+              `, asked by ${approveTarget.parent?.full_name || 'a parent'}`
             : undefined
         }
         size="sm"
@@ -263,20 +270,19 @@ export function ChildLinkRequestsPanel({ onCountChange, onApproved }: Props) {
           }}
           className="space-y-4"
         >
-          <p className="text-xs text-slate-600">
-            This student is not in your records yet. Confirm their class and gender to register them and link them to
-            the parent right away.
+          <p className="text-slate-700">
+            This child is not in your student list yet. Accepting adds the child and shows them to the parent.
           </p>
           <div>
-            <label htmlFor="approve-class" className="block text-xs font-medium text-slate-700">
-              Assign class
+            <label htmlFor="approve-class" className="label">
+              Class
             </label>
             <select
               id="approve-class"
               required
               value={approveClassId}
               onChange={(e) => setApproveClassId(e.target.value)}
-              className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+              className="field mt-1.5 w-full"
             >
               <option value="">Choose a class</option>
               {classes.map((c) => (
@@ -287,42 +293,29 @@ export function ChildLinkRequestsPanel({ onCountChange, onApproved }: Props) {
             </select>
           </div>
           <div>
-            <label htmlFor="approve-gender" className="block text-xs font-medium text-slate-700">
-              Gender
+            <label htmlFor="approve-gender" className="label">
+              Boy or girl
             </label>
             <select
               id="approve-gender"
               value={approveGender}
               onChange={(e) => setApproveGender(e.target.value as 'male' | 'female')}
-              className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+              className="field mt-1.5 w-full"
             >
-              <option value="male">Male</option>
-              <option value="female">Female</option>
+              <option value="male">Boy</option>
+              <option value="female">Girl</option>
             </select>
           </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setApproveTarget(null)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={Boolean(busyId)}
-              className="min-h-[40px] rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-            >
-              {busyId ? 'Registering...' : 'Register & approve'}
-            </button>
-          </div>
+          <button type="submit" disabled={Boolean(busyId)} className="btn-main w-full">
+            {busyId ? 'Saving' : 'Accept and add child'}
+          </button>
         </form>
       </Modal>
 
       <Modal
         open={Boolean(rejectTarget)}
         onClose={() => setRejectTarget(null)}
-        title="Reject child link request"
+        title="Say no to this request"
         subtitle={rejectTarget?.parent?.full_name || undefined}
       >
         <form
@@ -333,34 +326,21 @@ export function ChildLinkRequestsPanel({ onCountChange, onApproved }: Props) {
           className="space-y-4"
         >
           <div>
-            <label htmlFor="reject-note" className="block text-xs font-medium text-slate-700">
-              Reason (optional, sent to the parent)
+            <label htmlFor="reject-note" className="label">
+              Why? The parent will see this.
             </label>
             <textarea
               id="reject-note"
               rows={3}
               value={rejectNote}
               onChange={(e) => setRejectNote(e.target.value)}
-              placeholder="e.g. Please confirm your child’s class with the school office."
-              className="mt-1 w-full rounded-lg border border-slate-200 p-3 text-sm"
+              placeholder="Please come to the school office to confirm."
+              className="field mt-1.5 w-full"
             />
           </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setRejectTarget(null)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={Boolean(busyId)}
-              className="min-h-[40px] rounded-lg bg-red-600 px-4 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-            >
-              {busyId ? 'Saving...' : 'Reject request'}
-            </button>
-          </div>
+          <button type="submit" disabled={Boolean(busyId)} className="btn-danger w-full">
+            {busyId ? 'Saving' : 'Say no'}
+          </button>
         </form>
       </Modal>
     </div>

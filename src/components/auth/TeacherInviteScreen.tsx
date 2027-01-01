@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { requireSupabase } from '../../lib/supabase';
+import { useAppSurface } from '../layout/Band';
 
 /** Opened from a WhatsApp invite. The one-time token is only used on tap, so link previews cannot consume it. */
 export function TeacherInviteScreen({ token, onDone }: { token: string; onDone: () => void }) {
+  useAppSurface();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const accept = async () => {
@@ -17,13 +19,13 @@ export function TeacherInviteScreen({ token, onDone }: { token: string; onDone: 
     onDone();
   };
   return (
-    <div className="flex min-h-screen items-center justify-center bg-brand-page p-4">
-      <div className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-6 text-center">
-        <h1 className="text-xl font-bold text-slate-900">Welcome, teacher</h1>
-        <p className="mt-2 text-sm text-slate-600">Set your password to open your account.</p>
-        {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
-        <button type="button" disabled={busy} onClick={() => void accept()} className="mt-5 min-h-[46px] w-full rounded-lg bg-brand text-sm font-semibold text-white disabled:opacity-60">
-          {busy ? 'Opening…' : 'Set my password'}
+    <div className="flex min-h-screen items-center justify-center bg-white px-5 py-10">
+      <div className="w-full max-w-md">
+        <h1 className="text-2xl font-bold tracking-tight">Welcome, teacher</h1>
+        <p className="mt-2 text-slate-600">Choose a password to open your account.</p>
+        {error && <p className="mt-3 font-bold text-red-700">{error}</p>}
+        <button type="button" disabled={busy} onClick={() => void accept()} className="btn-main mt-5 w-full">
+          {busy ? 'Opening...' : 'Choose my password'}
         </button>
       </div>
     </div>

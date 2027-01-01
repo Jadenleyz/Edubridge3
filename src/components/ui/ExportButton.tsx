@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Download } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { exportTable, type ExportFormat } from '../../lib/exportReport';
@@ -10,7 +10,7 @@ export interface ExportData {
 }
 
 /**
- * Download control that lets the user pick the file type: [ ⬇ Label ] [PDF] [CSV]
+ * Download control that lets the user pick the file type: [Label PDF] [Excel]
  * `load` may be async so data can be fetched only when the user clicks.
  */
 export function ExportButton({
@@ -35,28 +35,22 @@ export function ExportButton({
     try {
       const { headers, rows } = await load();
       await exportTable(format, { filename, title, schoolName: activeSchool?.name, headers, rows });
-      notify('success', `${format.toUpperCase()} downloaded`, `${rows.length} record${rows.length === 1 ? '' : 's'} exported.`);
+      notify('success', 'Downloaded', `${rows.length} ${rows.length === 1 ? 'row' : 'rows'} in the file.`);
     } catch (e) {
-      notify('error', 'Export failed', e instanceof Error ? e.message : 'Please try again.');
+      notify('error', 'The file was not made', e instanceof Error ? e.message : 'Please try again.');
     } finally {
       setBusy(null);
     }
   };
 
-  const seg =
-    'min-h-[38px] px-3 text-xs font-bold uppercase text-blue-700 hover:bg-slate-50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600';
-
   return (
-    <div className={`inline-flex items-stretch overflow-hidden rounded-lg border border-slate-200 bg-white ${className}`}>
-      <span className="inline-flex items-center gap-1.5 border-r border-slate-200 px-3 text-xs font-semibold text-slate-700">
-        <Download className="h-3.5 w-3.5" />
-        <span>{label}</span>
-      </span>
-      <button type="button" disabled={busy !== null} onClick={() => run('pdf')} className={`${seg} border-r border-slate-200`}>
-        {busy === 'pdf' ? '…' : 'PDF'}
+    <div role="group" aria-label={`Download ${label}`} className={`inline-flex gap-2 ${className}`}>
+      <button type="button" disabled={busy !== null} onClick={() => run('pdf')} className="btn-plain btn-small">
+        <Download className="h-5 w-5" />
+        <span>{busy === 'pdf' ? 'Wait' : `${label} PDF`}</span>
       </button>
-      <button type="button" disabled={busy !== null} onClick={() => run('csv')} className={seg}>
-        {busy === 'csv' ? '…' : 'CSV'}
+      <button type="button" disabled={busy !== null} onClick={() => run('csv')} className="btn-plain btn-small">
+        {busy === 'csv' ? 'Wait' : 'Excel'}
       </button>
     </div>
   );

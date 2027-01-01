@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { KeyRound } from 'lucide-react';
 import { requireSupabase } from '../../lib/supabase';
+import { useAppSurface } from '../layout/Band';
 import { useToast } from '../ui/Toast';
 
 interface ResetPasswordScreenProps {
@@ -12,6 +12,7 @@ interface ResetPasswordScreenProps {
  * Supabase signs them in with a temporary recovery session; they must set a new password here.
  */
 export function ResetPasswordScreen({ onDone }: ResetPasswordScreenProps) {
+  useAppSurface();
   const { notify } = useToast();
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -37,25 +38,22 @@ export function ResetPasswordScreen({ onDone }: ResetPasswordScreenProps) {
       notify('success', 'Password updated', 'You can now continue with your new password.');
       onDone();
     } catch (err) {
-      notify('error', 'Could not update password', err instanceof Error ? err.message : undefined);
+      notify('error', 'Not saved', err instanceof Error ? err.message : undefined);
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-brand-page px-4 py-10">
-      <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 sm:p-8">
-        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-          <KeyRound className="h-5 w-5" />
-        </div>
-        <h1 className="mt-4 text-xl font-bold text-slate-900">Set a new password</h1>
-        <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-          Choose a new password for your account. You will stay signed in afterwards.
+    <div className="flex min-h-screen items-center justify-center bg-white px-5 py-10">
+      <div className="w-full max-w-md">
+        <h1 className="text-2xl font-bold tracking-tight">Choose a new password</h1>
+        <p className="mt-2 text-slate-600">
+          Use at least 8 characters.
         </p>
-        <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">
+        <form onSubmit={handleSubmit} className="mt-6 space-y-5">
           <div>
-            <label className="block text-xs font-medium text-slate-700" htmlFor="new-password">
+            <label className="label" htmlFor="new-password">
               New password
             </label>
             <input
@@ -66,12 +64,12 @@ export function ResetPasswordScreen({ onDone }: ResetPasswordScreenProps) {
               autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
+              className="field mt-1.5 w-full"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700" htmlFor="confirm-password">
-              Confirm new password
+            <label className="label" htmlFor="confirm-password">
+              Type it again
             </label>
             <input
               id="confirm-password"
@@ -81,15 +79,15 @@ export function ResetPasswordScreen({ onDone }: ResetPasswordScreenProps) {
               autoComplete="new-password"
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
-              className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
+              className="field mt-1.5 w-full"
             />
           </div>
           <button
             type="submit"
             disabled={busy}
-            className="min-h-[44px] w-full rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+            className="btn-main w-full"
           >
-            {busy ? 'Saving...' : 'Update password'}
+            {busy ? 'Saving...' : 'Save password'}
           </button>
         </form>
       </div>

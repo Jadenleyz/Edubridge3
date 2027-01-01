@@ -1,44 +1,12 @@
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  Award,
-  CalendarCheck,
-  CalendarDays,
-  CheckCircle2,
-  ClipboardList,
-  Clock,
-  CreditCard,
-  Download,
-  FileText,
-  GraduationCap,
-  LayoutDashboard,
-  MessageCircle,
-  MessageSquare,
-  Plus,
-  Receipt,
-  Users,
-} from 'lucide-react';
+import { Award, CalendarCheck, CalendarDays, CheckCircle2, Clock, CreditCard, House, Info, MessageCircle, NotebookPen, Plus, Users, Wallet } from 'lucide-react';
 import { useAuth, useSchool } from '../../context/AuthContext';
 import { cacheKey, getCached, invalidateCachePrefix, setCached } from '../../lib/cache';
-import {
-  buildGradeLegend,
-  displayHomeworkTitle,
-  formatAverage,
-  formatDate,
-  formatDateTime,
-  formatDueChip,
-  formatNaira,
-  formatScore,
-  loadFlutterwaveScript,
-} from '../../lib/formatters';
-import {
-  buildPaymentReceiptPdf,
-  buildReportCardPdf,
-  downloadPdfFile,
-  sharePdfOnWhatsApp,
-} from '../../lib/sharePdf';
+import { displayHomeworkTitle, formatAverage, formatNaira, loadFlutterwaveScript } from '../../lib/formatters';
+import { buildReportCardPdf, downloadPdfFile } from '../../lib/sharePdf';
 import { requireSupabase } from '../../lib/supabase';
-import { buildParentToday, splitUnpaidFees, type ParentTodayItem } from '../../lib/today';
+import { buildParentToday, localIsoDate, type ParentTodayItem } from '../../lib/today';
 import type {
   Announcement,
   Assignment,
@@ -61,33 +29,38 @@ import { CommunicationModule } from '../shared/CommunicationModule';
 import { TimetableModule } from '../shared/TimetableModule';
 import { TodayList } from '../shared/TodayList';
 import { AddChildPanel, BulkAddChildrenModal } from './AddChildPanel';
-import { BankTransferModal } from './BankTransferModal';
-import { FamilyAcademics, FamilyAttendance, FamilyFees, FamilyOverview, type FamilyData } from './FamilyViews';
+import { ChildAttendance, ChildHomework, ChildResults, ChooseChild } from './ParentChildPages';
+import { FamilyOverview, type FamilyData } from './FamilyViews';
+import { ParentFees } from './ParentFees';
+import { isHere } from '../shared/AttendanceTools';
+import { List, ListRow } from '../ui/ListRow';
 import { PaymentReceiptModal, ReportCardModal } from '../shared/PrintViews';
 import {
   Avatar,
-  EmptyState,
   Modal,
   PageHeader,
   SkeletonRows,
   StatCard,
-  StatusText,
 } from '../ui/Primitives';
+import { noticesFor } from '../../lib/notices';
+import { NoticeList } from '../shared/NoticeList';
+import { btnMain, btnPlain, textLink } from '../ui/buttons';
+import { HomeGreeting, PageBand, StickyAction } from '../layout/Band';
+import { greetingFor, todayLine } from '../../lib/greeting';
 import { useToast } from '../ui/Toast';
-import { ExportButton } from '../ui/ExportButton';
 import { ProductTour } from '../help/ProductTour';
 import { triggerReplayTour } from '../../lib/tours';
 
 const PARENT_NAV: NavItem[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'Home' },
-  { id: 'children', label: 'My Children', icon: Users, group: 'Home' },
-  { id: 'timetable', label: 'Timetable', icon: Clock, group: 'Learning' },
-  { id: 'academics', label: 'Results', icon: Award, group: 'Learning' },
-  { id: 'attendance', label: 'Attendance', icon: CalendarCheck, group: 'Learning' },
-  { id: 'assignments', label: 'Homework', icon: ClipboardList, group: 'Learning' },
-  { id: 'fees', label: 'Fees & Payments', icon: CreditCard, group: 'Fees' },
-  { id: 'communication', label: 'Messages', icon: MessageSquare, group: 'Updates' },
-  { id: 'calendar', label: 'Calendar', icon: CalendarDays, group: 'Updates' },
+  { id: 'overview', label: 'Home', icon: House },
+  { id: 'academics', label: 'Results', icon: Award, group: 'My child' },
+  { id: 'attendance', label: 'Attendance', icon: CalendarCheck, group: 'My child' },
+  { id: 'assignments', label: 'Homework', icon: NotebookPen, group: 'My child' },
+  { id: 'timetable', label: 'Timetable', icon: Clock, group: 'My child' },
+  { id: 'fees', label: 'Fees', icon: Wallet, group: 'The school' },
+  { id: 'communication', label: 'Messages', icon: MessageCircle, group: 'The school' },
+  { id: 'calendar', label: 'Calendar', icon: CalendarDays, group: 'The school' },
+  { id: 'children', label: 'My children', icon: Users, group: 'My family' },
 ];
 
 /** With one child there is nothing to switch between. */
@@ -95,12 +68,69 @@ const SINGLE_CHILD_HIDDEN_STEPS = ['child-switcher'];
 
 const PARENT_TAB_IDS = PARENT_NAV.map((i) => i.id);
 
-const MOBILE_BOTTOM_TABS: NavItem[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'academics', label: 'Results', icon: Award },
-  { id: 'fees', label: 'Fees', icon: CreditCard },
-  { id: 'communication', label: 'Messages', icon: MessageSquare },
-];
+const MOBILE_BOTTOM_TABS: NavItem[] = PARENT_NAV.filter((i) =>
+  ['overview', 'academics', 'fees', 'communication'].includes(i.id)
+);
+
+function ChildChip({
+  label,
+  detail,
+  avatar,
+  selected,
+  onClick,
+}: {
+  label: string;
+  detail: string;
+  avatar?: React.ReactNode;
+  selected: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onClick}
+      className={`flex min-h-[58px] min-w-[136px] shrink-0 items-center gap-2.5 rounded-xl border px-3 text-left ${
+        selected ? 'border-white bg-white text-slate-900' : 'border-white/60 text-white hover:bg-white/10'
+      }`}
+    >
+      {avatar}
+      <span>
+        <span className="block whitespace-nowrap text-base font-bold leading-tight">{label}</span>
+        <span className="block whitespace-nowrap text-sm">{detail}</span>
+      </span>
+    </button>
+  );
+}
+
+/** The first thing a parent wants to know: is my child in school? */
+function InSchoolToday({ name, attendance }: { name: string; attendance: AttendanceRecord[] }) {
+  const status = attendance.find((a) => a.attendance_date.slice(0, 10) === localIsoDate())?.status;
+  const weekend = [0, 6].includes(new Date().getDay());
+  if (!status && weekend) return null;
+  const here = Boolean(status && isHere(status));
+  const text =
+    status === 'present'
+      ? `${name} is in school today`
+      : status === 'late'
+      ? `${name} is in school and came late`
+      : status === 'excused'
+      ? `${name} is away today with permission`
+      : status === 'absent'
+      ? `${name} is not in school today`
+      : `The school has not marked ${name} yet today`;
+  return (
+    <p
+      role="status"
+      className={`mb-7 flex min-h-[54px] items-center gap-3 rounded-xl px-4 py-3 text-base font-bold ${
+        here ? 'bg-emerald-50 text-emerald-700' : status === 'absent' ? 'bg-red-50 text-red-700' : 'bg-slate-100 text-slate-700'
+      }`}
+    >
+      {here ? <CheckCircle2 className="h-6 w-6 shrink-0" /> : <Info className="h-6 w-6 shrink-0" />}
+      {text}
+    </p>
+  );
+}
 
 export function ParentDashboard() {
   const { activeSchool, settings, user, profile } = useAuth();
@@ -132,8 +162,7 @@ export function ParentDashboard() {
 
   const [viewReport, setViewReport] = useState<{ card: ReportCard; scores: StudentScore[] } | null>(null);
   const [receiptPayment, setReceiptPayment] = useState<PaymentRecord | null>(null);
-  const [bankTransferFee, setBankTransferFee] = useState<StudentFee | null>(null);
-  const [bankTransferBatch, setBankTransferBatch] = useState<StudentFee[] | undefined>();
+  const [openCardId, setOpenCardId] = useState<string | null>(null);
   const [paymentProofs, setPaymentProofs] = useState<PaymentProof[]>([]);
   const [confirmingHomeworkId, setConfirmingHomeworkId] = useState<string | null>(null);
   const [pendingLinkCount, setPendingLinkCount] = useState(0);
@@ -351,7 +380,7 @@ export function ParentDashboard() {
         .select('*')
         .eq('school_id', activeSchool.id)
         .order('published_at', { ascending: false })
-        .limit(5),
+        .limit(20),
     ]);
 
     const snapshot = {
@@ -399,7 +428,7 @@ export function ParentDashboard() {
     const ids = children.map((c) => c.id);
     const sb = requireSupabase();
     const classIds = [...new Set(children.map((c) => c.current_class_id).filter((id): id is string => Boolean(id)))];
-    const [attRes, rcRes, scRes, feeRes, payRes, proofRes, hwRes, subRes] = await Promise.all([
+    const [attRes, rcRes, scRes, feeRes, payRes, proofRes, hwRes, subRes, annRes] = await Promise.all([
       sb
         .from('attendance')
         .select('*')
@@ -442,7 +471,14 @@ export function ParentDashboard() {
         .in('student_id', ids)
         .order('submitted_at', { ascending: false })
         .limit(500),
+      sb
+        .from('announcements')
+        .select('*')
+        .eq('school_id', activeSchool.id)
+        .order('published_at', { ascending: false })
+        .limit(20),
     ]);
+    if (!annRes.error) setAnnouncements((annRes.data as Announcement[]) || []);
     setFamilyFailed([attRes, rcRes, scRes, feeRes, payRes, hwRes, subRes].some((res) => res.error));
     setFamily({
       attendance: (attRes.data as AttendanceRecord[]) || [],
@@ -469,7 +505,7 @@ export function ParentDashboard() {
         ? await resolveFlutterwavePublicKey(activeSchool.id, onlinePaymentsEnabled)
         : null;
     if (!pubKey) {
-      notify('info', 'Online payment unavailable', 'Use the school bank transfer details on the School Fees tab.');
+      notify('info', 'Online payment is not working now', 'Please pay into the school’s account.');
       setActiveTab('fees');
       return;
     }
@@ -499,7 +535,7 @@ export function ParentDashboard() {
         },
         callback: async (response: { transaction_id?: number }) => {
           if (!response.transaction_id) return;
-          notify('info', 'Verifying transaction...', 'Confirming with payment server.');
+          notify('info', 'Checking your payment', 'Please wait a moment.');
           const sb = requireSupabase();
           const { data, error } = await sb.functions.invoke('verify-flutterwave-payment', {
             body: {
@@ -510,18 +546,18 @@ export function ParentDashboard() {
             },
           });
           if (error || data?.error) {
-            notify('error', 'Verification failed', data?.error || error?.message);
+            notify('error', 'We could not confirm the payment yet', 'If money left your account, write to the school with your bank receipt.');
           } else {
             const n = Array.isArray(data?.receipts) ? data.receipts.length : payable.length;
-            notify('success', 'Payment Verified', `${n} receipt${n === 1 ? '' : 's'} issued, one per child invoice.`);
+            notify('success', 'Payment received', `${n} receipt${n === 1 ? ' is' : 's are'} ready.`);
             if (activeSchool) invalidateCachePrefix(`${activeSchool.id}:parent-`);
             await Promise.all([loadFamily(), loadChildDetails()]);
           }
         },
         onclose: () => {},
       });
-    } catch (err) {
-      notify('error', 'Unable to open checkout', err instanceof Error ? err.message : undefined);
+    } catch {
+      notify('error', 'Payment page did not open', 'Check your internet and try again.');
     }
   };
 
@@ -538,20 +574,20 @@ export function ParentDashboard() {
     }
   }, [openedResultsKey]);
 
-  const viewedCardId = viewReport?.card.id;
-  useEffect(() => {
-    if (!viewedCardId || !openedResultsKey) return;
-    setOpenedResultIds((prev) => {
-      if (prev.has(viewedCardId)) return prev;
-      const next = [...prev, viewedCardId].slice(-100);
-      try {
-        localStorage.setItem(openedResultsKey, JSON.stringify(next));
-      } catch {
-        // ignore storage errors
-      }
-      return new Set(next);
-    });
-  }, [openedResultsKey, viewedCardId]);
+  const markResultSeen = useCallback(
+    (cardId: string) =>
+      setOpenedResultIds((prev) => {
+        if (prev.has(cardId)) return prev;
+        const next = [...prev, cardId].slice(-100);
+        try {
+          if (openedResultsKey) localStorage.setItem(openedResultsKey, JSON.stringify(next));
+        } catch {
+          // ignore storage errors
+        }
+        return new Set(next);
+      }),
+    [openedResultsKey]
+  );
 
   const todayFees = isAll ? family?.fees : fees;
   const todayProofs = isAll ? family?.proofs : paymentProofs;
@@ -588,26 +624,26 @@ export function ParentDashboard() {
     unreadMessagesCount,
   ]);
 
+  const notices = noticesFor(announcements, 'parents', children.map((c) => c.current_class_id));
+  const noticeSection = notices.length > 0 && (
+    <section className="mb-8">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-xl font-bold">From the school</h2>
+        <button type="button" onClick={() => setActiveTab('communication')} className={textLink}>
+          Messages
+        </button>
+      </div>
+      <NoticeList items={notices.slice(0, 3)} />
+    </section>
+  );
+
   const openTodayItem = (item: ParentTodayItem) => {
-    // Without online payment there is one way to pay, so go straight to it.
-    if (item.key === 'fees' && !onlinePaymentsEnabled) {
-      const batch = splitUnpaidFees(todayFees || [], todayProofs || []).payable.map((f) => ({
-        ...f,
-        student: children.find((c) => c.id === f.student_id) || f.student,
-      }));
-      if (batch.length > 0) {
-        setBankTransferBatch(batch);
-        setBankTransferFee(batch[0]);
-        return;
-      }
-    }
     if (item.reportCardId) {
       const card = ((isAll ? family?.reportCards : reportCards) || []).find((c) => c.id === item.reportCardId);
-      const cardScores = ((isAll ? family?.scores : scores) || []).filter(
-        (s) => s.examination_id === card?.examination_id && s.student_id === card?.student_id
-      );
       if (card) {
-        setViewReport({ card, scores: cardScores });
+        setOpenCardId(card.id);
+        selectChild(card.student_id);
+        setActiveTab('academics');
         return;
       }
     }
@@ -615,81 +651,13 @@ export function ParentDashboard() {
     setActiveTab(item.tab);
   };
 
-  const presentOrLate = attendance.filter(
-    (a) => a.status === 'present' || a.status === 'late' || a.status === 'excused'
-  ).length;
-  const attendancePct = attendance.length > 0 ? Math.round((presentOrLate / attendance.length) * 100) : 0;
+  const attendancePct =
+    attendance.length > 0 ? Math.round((attendance.filter((a) => isHere(a.status)).length / attendance.length) * 100) : 0;
   const outstandingTotal = fees.reduce(
     (acc, f) => acc + Math.max(0, Number(f.amount_due) - Number(f.amount_paid)),
     0
   );
   const latestAverage = reportCards[0] ? formatAverage(reportCards[0].average_score) : '—';
-
-  const handlePayWithFlutterwave = async (fee: StudentFee) => {
-    const pubKey =
-      activeSchool && onlinePaymentsEnabled
-        ? await resolveFlutterwavePublicKey(activeSchool.id, onlinePaymentsEnabled)
-        : null;
-    if (!pubKey) {
-      notify(
-        'info',
-        'Online payment unavailable',
-        'Online payment is not available right now. Please use the school bank account details below.'
-      );
-      return;
-    }
-    const balance = Math.max(0, Number(fee.amount_due) - Number(fee.amount_paid));
-    if (balance <= 0) return;
-
-    try {
-      await loadFlutterwaveScript();
-      const txRef = `EDB-${fee.id.slice(0, 8)}-${Date.now()}`;
-      const flw = (window as unknown as { FlutterwaveCheckout: (cfg: Record<string, unknown>) => void })
-        .FlutterwaveCheckout;
-      flw({
-        public_key: pubKey,
-        tx_ref: txRef,
-        amount: balance,
-        currency: 'NGN',
-        payment_options: 'card, banktransfer, ussd',
-        customer: {
-          email: profile?.email || user?.email || '',
-          name: profile?.full_name || 'Parent',
-        },
-        meta: {
-          school_id: activeSchool?.id,
-          student_fee_id: fee.id,
-        },
-        customizations: {
-          title: `${activeSchool?.name || school.name} Fees`,
-          description: `${fee.fee_category?.name || 'School Fee'} for ${activeChild?.first_name}`,
-        },
-        callback: async (response: { transaction_id?: number }) => {
-          if (!response.transaction_id) return;
-          notify('info', 'Verifying transaction...', 'Confirming with payment server.');
-          const sb = requireSupabase();
-          const { data, error } = await sb.functions.invoke('verify-flutterwave-payment', {
-            body: {
-              transaction_id: response.transaction_id,
-              tx_ref: txRef,
-              student_fee_id: fee.id,
-              school_id: activeSchool?.id,
-            },
-          });
-          if (error || data?.error) {
-            notify('error', 'Verification failed', data?.error || error?.message);
-          } else {
-            notify('success', 'Payment Verified', `Receipt ${data.payment?.receipt_number} issued.`);
-            if (activeSchool) invalidateCachePrefix(`${activeSchool.id}:parent-`);
-            await Promise.all([loadChildDetails(), loadFamily()]);
-          }
-        },
-        onclose: () => {},
-      });
-    } catch (err) {
-      notify('error', 'Unable to open checkout', err instanceof Error ? err.message : undefined);
-    }
-  };
 
   const downloadReportCard = async (card: ReportCard, cardScores: StudentScore[]) => {
     setDownloadingCardId(card.id);
@@ -731,12 +699,20 @@ export function ParentDashboard() {
       notify('success', 'Marked as done', displayHomeworkTitle(assignment.title, assignment.subject?.name));
       invalidateCachePrefix(`${activeSchool.id}:parent-`);
       await loadChildDetails();
-    } catch (err) {
-      notify('error', 'Could not confirm homework', err instanceof Error ? err.message : undefined);
+    } catch {
+      notify('error', 'Not saved', 'Check your internet and try again.');
     } finally {
       setConfirmingHomeworkId(null);
     }
   };
+
+  const pageLoading = ['academics', 'attendance', 'assignments', 'fees'].includes(activeTab) && !todayReady;
+  const addChildButton = (
+    <button type="button" onClick={() => setAddChildOpen(true)} className={btnMain}>
+      <Plus className="h-5 w-5" />
+      Add a child
+    </button>
+  );
 
   return (
     <AppShell
@@ -745,7 +721,7 @@ export function ParentDashboard() {
       headerExtra={<CommandLauncher role="parent" onNavigate={setActiveTab} />}
       activeTab={activeTab}
       onSelectTab={setActiveTab}
-      roleLabel="Parent Portal"
+      roleLabel="Parent"
       helpRole="parent"
     >
       {loading ? (
@@ -755,23 +731,23 @@ export function ParentDashboard() {
       ) : children.length === 0 ? (
         // Waiting for approval: the parent can look around the whole portal meanwhile.
         <>
-          <div role="status" className="mb-4 flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-950">
-            <Clock className="h-5 w-5 shrink-0 text-amber-700" />
-            <div className="text-sm">
-              <p className="font-bold">Waiting for school approval</p>
-              <p className="text-xs">You can look around now. Your child’s information appears once the school approves.</p>
+          <div role="status" className="mb-6 flex items-start gap-3 rounded-xl bg-amber-50 p-4 text-amber-950">
+            <Clock className="mt-0.5 h-5 w-5 shrink-0" />
+            <div>
+              <p className="font-bold">Waiting for the school</p>
+              <p className="text-sm">The school must say yes before you can see your child. You can look around now.</p>
             </div>
           </div>
 
           {activeTab === 'communication' ? (
-            <CommunicationModule allowAnnouncements={false} />
+            <CommunicationModule allowAnnouncements={false} notices={notices} />
           ) : activeTab === 'calendar' ? (
             <CalendarModule canManage={false} />
           ) : activeTab === 'children' ? (
             <AddChildPanel onLinked={() => void loadChildren()} />
           ) : (
-            <section className="rounded-2xl border border-slate-200 bg-white p-6 text-center">
-              <h2 className="text-base font-bold text-slate-900">
+            <section className="rounded-2xl bg-slate-100 p-6 text-center">
+              <h2 className="text-lg font-bold">
                 {({
                   academics: 'Results and report cards',
                   attendance: 'Attendance',
@@ -780,7 +756,7 @@ export function ParentDashboard() {
                   timetable: 'Class timetable',
                 } as Record<string, string>)[activeTab] || 'Your family overview'}
               </h2>
-              <p className="mt-1 text-sm text-slate-600">
+              <p className="mt-1 text-slate-600">
                 {({
                   academics: 'Scores and report cards will show here after the school publishes them.',
                   attendance: 'You will see each day your child was present, late or absent.',
@@ -789,8 +765,8 @@ export function ParentDashboard() {
                   timetable: 'Your child’s weekly lessons will show here.',
                 } as Record<string, string>)[activeTab] || 'A summary of your child’s results, attendance and fees will show here.'}
               </p>
-              <button type="button" onClick={() => setActiveTab('communication')} className="mt-4 min-h-[44px] rounded-lg bg-brand px-4 text-sm font-semibold text-white">
-                Message the school
+              <button type="button" onClick={() => setActiveTab('communication')} className="btn-main mt-4">
+                Write to the school
               </button>
               <button type="button" onClick={() => setAddChildOpen(true)} className="mt-2 block min-h-[44px] w-full text-sm font-semibold text-brand">
                 Add another child
@@ -801,90 +777,42 @@ export function ParentDashboard() {
       ) : (
         <>
           {pendingLinkCount > 0 && (
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-950">
-              <div className="flex items-center gap-2">
-                <Clock className="h-4 w-4 shrink-0 text-amber-700" />
-                <span>
-                  <strong>Waiting for school approval:</strong> {pendingLinkCount} child-link request
-                  {pendingLinkCount === 1 ? ' is' : 's are'} being reviewed by the School Office.
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveTab('communication')}
-                className="font-semibold text-amber-900 underline underline-offset-2"
-              >
-                Message office
-              </button>
+            <div className="mb-6 rounded-xl bg-amber-50 p-4 text-amber-950">
+              <p>
+                <strong>Waiting for the school</strong> to add {pendingLinkCount === 1 ? 'another child' : `${pendingLinkCount} more children`} to your account.
+              </p>
             </div>
           )}
 
-          {!parentWelcomeDismissed && activeTab === 'overview' && (
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3.5">
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-bold text-emerald-950">
-                  Welcome! {children.length === 1 ? `${children[0].first_name} is linked` : `${children.length} children are linked`}
-                </p>
-                <p className="mt-0.5 text-xs text-emerald-900/90">
-                  Check attendance, homework, term results, and school fees in ₦ right from your phone.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  dismissParentWelcome();
-                  triggerReplayTour();
-                }}
-                className="min-h-[40px] shrink-0 rounded-lg bg-emerald-700 px-3.5 text-xs font-semibold text-white hover:bg-emerald-800"
-              >
-                Start quick tour
-              </button>
-            </div>
+          {activeTab === 'overview' && (
+            <HomeGreeting greeting={greetingFor(profile?.full_name)} date={todayLine()} />
           )}
 
-          {/* Multi-Child Switcher Bar */}
-          <div data-tour="child-switcher" className="mb-5 flex items-center gap-2 overflow-x-auto pb-1">
-            {children.length > 1 && (
-              <button
-                type="button"
-                onClick={() => selectChild('all')}
-                className={`flex min-h-[48px] shrink-0 items-center gap-2 rounded-xl border px-3.5 py-2 text-left text-xs font-bold transition-colors ${
-                  isAll ? 'border-blue-600 bg-blue-50/70 text-slate-900' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <Users className="h-4 w-4" />
-                <span className="whitespace-nowrap">All children</span>
-              </button>
-            )}
-            {children.map((child) => {
-              const selected = child.id === selectedChildId;
-              return (
-                <button
-                  key={child.id}
-                  type="button"
-                  onClick={() => selectChild(child.id)}
-                  className={`flex min-h-[48px] shrink-0 items-center gap-3 rounded-xl border px-3.5 py-2 text-left transition-colors ${
-                    selected
-                      ? 'border-blue-600 bg-blue-50/70 text-slate-900'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <Avatar name={`${child.first_name} ${child.last_name}`} src={child.photo_url} size="sm" />
-                  <div>
-                    <p className="text-xs font-bold whitespace-nowrap">
-                      {child.first_name} {child.last_name}
-                    </p>
-                    <p className="text-[11px] text-slate-500 whitespace-nowrap">
-                      {child.class ? `${child.class.name} ${child.class.arm}` : child.admission_number}
-                    </p>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+          {children.length > 1 && !['communication', 'children', 'calendar'].includes(activeTab) && (
+            <PageBand className="lg:!p-4">
+              <div data-tour="child-switcher" className="-mx-5 flex gap-2.5 overflow-x-auto px-5 lg:mx-0 lg:px-0">
+                <ChildChip label="All children" detail={`${children.length} children`} selected={isAll} onClick={() => selectChild('all')} />
+                {children.map((child) => (
+                  <ChildChip
+                    key={child.id}
+                    label={child.first_name}
+                    detail={child.class ? `${child.class.name} ${child.class.arm}`.trim() : child.admission_number}
+                    avatar={<Avatar name={`${child.first_name} ${child.last_name}`} src={child.photo_url} size="sm" tone="accent" />}
+                    selected={child.id === selectedChildId}
+                    onClick={() => selectChild(child.id)}
+                  />
+                ))}
+              </div>
+            </PageBand>
+          )}
+
+          {activeTab === 'overview' && activeChild && todayReady && (
+            <InSchoolToday name={activeChild.first_name} attendance={attendance} />
+          )}
 
           {activeTab === 'overview' && (
             <TodayList
+              title="For you"
               items={todayItems}
               loading={!todayReady}
               failed={isAll ? familyFailed : detailsFailed}
@@ -893,799 +821,201 @@ export function ParentDashboard() {
             />
           )}
 
+          {!parentWelcomeDismissed && activeTab === 'overview' && (
+            <div className="mb-8 rounded-2xl bg-slate-100 p-5">
+              <h2 className="text-lg font-bold">Welcome</h2>
+              <p className="mt-1 text-sm text-slate-700">
+                {children.length === 1 ? `${children[0].first_name} is linked to you.` : `Your ${children.length} children are linked to you.`}{' '}
+                See attendance, homework, results and school fees here.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  dismissParentWelcome();
+                  triggerReplayTour();
+                }}
+                className={`${btnPlain} mt-4`}
+              >
+                Show me around
+              </button>
+            </div>
+          )}
+
           {activeTab === 'overview' && activeChild && (
             <div>
-              <PageHeader
-                title={`${activeChild.first_name} ${activeChild.last_name}`}
-                subtitle={`${activeChild.class ? `${activeChild.class.name} ${activeChild.class.arm}` : ''} · Admission No: ${activeChild.admission_number}`}
-                actions={
-                  onlinePaymentsEnabled && outstandingTotal > 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => void handlePayFamily(fees)}
-                      className="inline-flex min-h-[42px] shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-brand px-4 text-xs font-bold text-white"
-                    >
-                      <CreditCard className="h-4 w-4" />
-                      <span className="tabular-nums">Pay now · {formatNaira(outstandingTotal, symbol)}</span>
-                    </button>
-                  ) : undefined
-                }
-              />
+              {noticeSection}
 
-              <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+              <h2 className="mb-3 text-xl font-bold">How {activeChild.first_name} is doing</h2>
+              <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
                 <StatCard
-                  label="Attendance Rate"
-                  value={`${attendancePct}%`}
-                  meta="Tap to view history"
+                  label="Attendance"
+                  value={attendance.length > 0 ? `${attendancePct}%` : 'None yet'}
                   icon={CalendarCheck}
-                  tone="emerald"
                   onClick={() => setActiveTab('attendance')}
                 />
+                <StatCard label="Latest average" value={latestAverage} icon={Award} onClick={() => setActiveTab('academics')} />
                 <StatCard
-                  label="Latest Average"
-                  value={latestAverage}
-                  meta="Tap for report cards"
-                  icon={Award}
-                  tone="blue"
-                  onClick={() => setActiveTab('academics')}
-                />
-                <StatCard
-                  label="Outstanding Fees"
+                  label="Fees to pay"
                   value={formatNaira(outstandingTotal, symbol)}
-                  meta={
-                    outstandingTotal > 0
-                      ? onlinePaymentsEnabled
-                        ? 'Tap to pay or view details'
-                        : 'Tap to view fee details'
-                      : 'View verified receipts'
-                  }
-                  icon={CreditCard}
-                  tone={outstandingTotal > 0 ? 'red' : 'emerald'}
+                  icon={Wallet}
                   onClick={() => setActiveTab('fees')}
                 />
                 <StatCard
-                  label="Open homework"
+                  label="Homework"
                   value={assignments.filter((a) => !submissions.some((s) => s.assignment_id === a.id)).length}
-                  meta="Tap to view homework"
-                  icon={ClipboardList}
-                  tone="amber"
+                  icon={NotebookPen}
                   onClick={() => setActiveTab('assignments')}
                 />
               </div>
 
-              <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
-                <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Newest Published Result
-                    </p>
-                    {reportCards[0] ? (
-                      <>
-                        <p className="mt-1 text-sm font-bold text-slate-900">
-                          {reportCards[0].examination?.title || 'Term Report Card'}
-                        </p>
-                        <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
-                          Average {formatAverage(reportCards[0].average_score)}
-                          {settings?.show_class_rankings !== false && reportCards[0].class_position
-                            ? ` · Position ${reportCards[0].class_position}/${reportCards[0].total_students_in_class}`
-                            : ''}
-                        </p>
-                      </>
-                    ) : (
-                      <p className="mt-1 text-xs text-slate-500">No published report card yet.</p>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (reportCards[0]) {
-                        setViewReport({
-                          card: reportCards[0],
-                          scores: scores.filter((s) => s.examination_id === reportCards[0].examination_id),
-                        });
-                      } else {
-                        setActiveTab('academics');
-                      }
-                    }}
-                    className="min-h-[38px] shrink-0 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                  >
-                    {reportCards[0] ? 'Open Report Card' : 'View Academics'}
-                  </button>
-                </section>
-
-                <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Unread Messages
-                    </p>
-                    <p className="mt-1 text-sm font-bold text-slate-900 tabular-nums">
-                      {unreadMessagesCount > 0
-                        ? `${unreadMessagesCount} unread message${unreadMessagesCount === 1 ? '' : 's'}`
-                        : 'All messages read'}
-                    </p>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      Direct messages with teachers and bursar
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('communication')}
-                    className="min-h-[38px] shrink-0 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                  >
-                    Open Messages
-                  </button>
-                </section>
-              </div>
-
-              <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-2">
-                <section className="rounded-xl border border-slate-200 bg-white p-5">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-semibold text-slate-900">Upcoming Homework</h2>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('assignments')}
-                      className="min-h-[36px] text-xs font-semibold text-brand hover:underline"
-                    >
-                      View all
-                    </button>
-                  </div>
-                  <div className="mt-3 space-y-2.5">
-                    {assignments.length === 0 ? (
-                      <p className="text-xs text-slate-500">No active homework.</p>
-                    ) : (
-                      assignments.slice(0, 3).map((a) => {
-                        const due = formatDueChip(a.due_date);
-                        return (
-                          <button
-                            key={a.id}
-                            type="button"
-                            onClick={() => setActiveTab('assignments')}
-                            className="block w-full border-b border-slate-100 pb-2 text-left text-xs last:border-0 hover:bg-slate-50/70"
-                          >
-                            <p className="font-semibold text-slate-900">
-                              {displayHomeworkTitle(a.title, a.subject?.name)}
-                            </p>
-                            <p className="mt-0.5 text-slate-500 tabular-nums">
-                              {a.subject?.name}
-                              {due ? ` · ${due.label} (${due.relative})` : ''}
-                            </p>
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                </section>
-
-                <section className="rounded-xl border border-slate-200 bg-white p-5">
-                  <h2 className="text-sm font-semibold text-slate-900">School Announcements</h2>
-                  <div className="mt-3 space-y-3">
-                    {announcements.length === 0 ? (
-                      <p className="text-xs text-slate-500">No announcements yet.</p>
-                    ) : (
-                      announcements.slice(0, 3).map((a) => (
-                        <div key={a.id} className="border-b border-slate-100 pb-2 text-xs last:border-0">
-                          <p className="font-semibold text-slate-900">{a.title}</p>
-                          <p className="mt-0.5 line-clamp-2 text-slate-600">{a.body}</p>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </section>
-              </div>
+              {onlinePaymentsEnabled && outstandingTotal > 0 && (
+                <button type="button" onClick={() => void handlePayFamily(fees)} className={`${btnMain} mt-4 w-full lg:w-auto`}>
+                  <CreditCard className="h-5 w-5" />
+                  Pay {formatNaira(outstandingTotal, symbol)} now
+                </button>
+              )}
             </div>
           )}
 
           {activeTab === 'children' && (
             <div>
-              <PageHeader
-                title="My Children"
-                subtitle="Switch between linked children, inspect profiles, or request to link more siblings."
-                helpId="parent-add-child"
-                actions={
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setBulkChildrenOpen(true)}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <Users className="h-4 w-4" />
-                      <span>Add several children</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAddChildOpen(true)}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-semibold text-white hover:bg-brand-hover"
-                    >
-                      <Plus className="h-4 w-4" />
-                      <span>Add child</span>
-                    </button>
-                  </div>
-                }
-              />
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <PageHeader title="My children" barActions={null} actions={addChildButton} />
+              <List columns>
                 {children.map((ch) => (
-                  <div key={ch.id} className="rounded-xl border border-slate-200 bg-white p-5">
-                    <div className="flex items-center gap-4">
-                      <Avatar name={`${ch.first_name} ${ch.last_name}`} src={ch.photo_url} size="lg" />
-                      <div>
-                        <h3 className="text-base font-bold text-slate-900">
-                          {ch.first_name} {ch.last_name}
-                        </h3>
-                        <p className="font-mono text-xs text-slate-600">{ch.admission_number}</p>
-                        <p className="mt-0.5 text-xs text-blue-700">
-                          {ch.class ? `${ch.class.name} ${ch.class.arm}` : 'Class Unassigned'}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="mt-4 flex justify-end border-t border-slate-100 pt-3">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          selectChild(ch.id);
-                          setActiveTab('overview');
-                        }}
-                        className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white"
-                      >
-                        View Dashboard
-                      </button>
-                    </div>
-                  </div>
+                  <ListRow
+                    key={ch.id}
+                    lead={<Avatar name={`${ch.first_name} ${ch.last_name}`} src={ch.photo_url} />}
+                    title={`${ch.first_name} ${ch.last_name}`}
+                    detail={`${ch.class ? `${ch.class.name} ${ch.class.arm}`.trim() : 'No class yet'}, number ${ch.admission_number}`}
+                    onClick={() => {
+                      selectChild(ch.id);
+                      setActiveTab('overview');
+                    }}
+                  />
                 ))}
-              </div>
+              </List>
+              <button type="button" onClick={() => setBulkChildrenOpen(true)} className={`${textLink} mt-4`}>
+                Add more than one child
+              </button>
+              <StickyAction>{addChildButton}</StickyAction>
             </div>
           )}
 
           {activeTab === 'overview' && isAll && (
             family ? (
+              <>
+              {noticeSection}
               <FamilyOverview
                 kids={children}
                 data={family}
                 symbol={symbol}
                 onlinePaymentsEnabled={onlinePaymentsEnabled}
-                unreadMessagesCount={unreadMessagesCount}
                 onOpenChild={selectChild}
                 onOpenChildTab={(id, tab) => {
                   selectChild(id);
                   setActiveTab(tab);
                 }}
                 onGoTab={setActiveTab}
-                onOpenReport={(card, sc) => setViewReport({ card, scores: sc })}
                 onPayAll={() => handlePayFamily(family.fees)}
               />
+              </>
             ) : (
               <SkeletonRows rows={4} cols={3} />
             )
           )}
 
+          {pageLoading && <SkeletonRows rows={5} cols={2} />}
+
           {activeTab === 'academics' && isAll && family && (
-            <FamilyAcademics
+            <ChooseChild
+              title="Results"
               kids={children}
-              data={family}
-              showRankings={settings?.show_class_rankings !== false}
-              gradingScale={settings?.grading_scale}
-              onOpenReport={(card, sc) => setViewReport({ card, scores: sc })}
-              onDownloadReport={(card, sc) => void downloadReportCard(card, sc)}
-            />
-          )}
-
-          {activeTab === 'attendance' && isAll && family && <FamilyAttendance kids={children} data={family} />}
-
-          {activeTab === 'fees' && isAll && family && (
-            <FamilyFees
-              kids={children}
-              data={family}
-              symbol={symbol}
-              onlinePaymentsEnabled={onlinePaymentsEnabled}
-              bankLine={settings?.bank_account_number ? `${settings.bank_name} · ${settings.bank_account_number} · ${settings.bank_account_name}` : undefined}
-              onPay={handlePayFamily}
-              onBankTransfer={(f) => setBankTransferFee(f)}
-              onReceipt={setReceiptPayment}
-              onShareReceipt={async (p) => {
-                const schoolName = activeSchool?.name || school.name;
-                const file = await buildPaymentReceiptPdf({
-                  schoolName,
-                  schoolAddress: activeSchool?.address ?? school.address,
-                  payment: p,
-                  currencySymbol: symbol,
-                });
-                const studentName = p.student
-                  ? `${p.student.first_name} ${p.student.last_name}`.trim()
-                  : 'Student';
-                const outcome = await sharePdfOnWhatsApp({
-                  file,
-                  title: `Fee Receipt · ${p.receipt_number}`,
-                  text: `${schoolName} Fee Receipt (${p.receipt_number}) for ${studentName}: ${formatNaira(p.amount, symbol)} verified.`,
-                });
-                if (outcome === 'fallback') {
-                  notify('info', 'PDF receipt downloaded', 'Attach the downloaded PDF inside WhatsApp.');
-                }
+              onOpen={selectChild}
+              side={(kid) => {
+                const card = family.reportCards.find((c) => c.student_id === kid.id);
+                return card ? formatAverage(card.average_score) : 'No result yet';
               }}
             />
           )}
-
-          {activeTab === 'assignments' && isAll && (
-            <div>
-              <PageHeader title="Homework" subtitle="Choose a child to see and submit their homework." />
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {children.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => selectChild(c.id)}
-                    className="flex min-h-[56px] items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left hover:bg-slate-50"
-                  >
-                    <Avatar name={`${c.first_name} ${c.last_name}`} src={c.photo_url} size="sm" />
-                    <span className="text-sm font-semibold text-slate-900">{c.first_name} {c.last_name}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+          {activeTab === 'academics' && activeChild && !pageLoading && (
+            <ChildResults
+              key={`${activeChild.id}:${openCardId ?? ''}`}
+              child={activeChild}
+              cards={reportCards}
+              scores={scores}
+              openCardId={openCardId}
+              showRankings={settings?.show_class_rankings !== false}
+              downloadingId={downloadingCardId}
+              onSeen={markResultSeen}
+              onFull={(card, cardScores) => setViewReport({ card, scores: cardScores })}
+              onDownload={(card, cardScores) => void downloadReportCard(card, cardScores)}
+            />
           )}
 
-          {activeTab === 'academics' && !isAll && (
-            <div>
-              <PageHeader
-                title="Results & Report Cards"
-                subtitle="Published examination results, CA scores, and downloadable PDF report cards."
-                helpId="parent-results"
-              />
-              {reportCards.length === 0 ? (
-                <EmptyState
-                  icon={FileText}
-                  title="No published report cards yet"
-                  description="When your child's teachers submit scores and the school publishes results, you can view and download PDF report cards here."
-                  helpId="parent-results"
-                />
-              ) : (
-                <div className="space-y-4">
-                  {reportCards.map((rc) => {
-                    const cardScores = scores.filter((s) => s.examination_id === rc.examination_id);
-                    const legend = buildGradeLegend(settings?.grading_scale);
-                    return (
-                      <div key={rc.id} className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                          <div>
-                            <h3 className="text-base font-bold text-slate-900">
-                              {rc.examination?.title || 'Term Report Card'}
-                            </h3>
-                            <p className="mt-0.5 text-xs text-slate-600 tabular-nums">
-                              Average: {formatAverage(rc.average_score)}
-                              {settings?.show_class_rankings !== false && rc.class_position
-                                ? ` · Class Position: ${rc.class_position}/${rc.total_students_in_class}`
-                                : ''}
-                            </p>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setViewReport({ card: rc, scores: cardScores })}
-                              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50 sm:flex-none"
-                            >
-                              <FileText className="h-4 w-4" />
-                              <span>View report card</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={downloadingCardId === rc.id}
-                              onClick={() => void downloadReportCard(rc, cardScores)}
-                              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-60 sm:flex-none"
-                            >
-                              <Download className="h-4 w-4" />
-                              <span>{downloadingCardId === rc.id ? 'Building PDF...' : 'Download PDF'}</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        {cardScores.length > 0 && (
-                          <>
-                            {/* Mobile: fits 360px cleanly with Grade always visible */}
-                            <div className="mt-4 divide-y divide-slate-100 rounded-lg border border-slate-200 md:hidden">
-                              {cardScores.map((sc) => (
-                                <div key={sc.id} className="px-3 py-2.5 text-xs">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="min-w-0 truncate font-semibold text-slate-900">
-                                      {sc.subject?.name}
-                                    </span>
-                                    <div className="flex shrink-0 items-center gap-2 tabular-nums">
-                                      <span className="font-bold text-slate-900">{formatScore(sc.total_score)}</span>
-                                      <span className="inline-flex min-w-[2.25rem] justify-center rounded bg-slate-100 px-1.5 py-0.5 font-bold text-brand">
-                                        {sc.grade || '—'}
-                                      </span>
-                                    </div>
-                                  </div>
-                                  <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                                    CA {formatScore(Number(sc.ca1_score) + Number(sc.ca2_score))} · Exam {formatScore(sc.exam_score)}
-                                  </p>
-                                </div>
-                              ))}
-                            </div>
-
-                            {/* Desktop table */}
-                            <div className="mt-4 hidden overflow-x-auto md:block">
-                              <table className="w-full text-left text-xs">
-                                <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                                  <tr>
-                                    <th className="px-3 py-2">Subject</th>
-                                    <th className="px-3 py-2 text-right">CA</th>
-                                    <th className="px-3 py-2 text-right">Exam</th>
-                                    <th className="px-3 py-2 text-right">Total</th>
-                                    <th className="px-3 py-2">Grade</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                  {cardScores.map((sc) => (
-                                    <tr key={sc.id}>
-                                      <td className="px-3 py-2 font-medium text-slate-900">{sc.subject?.name}</td>
-                                      <td className="px-3 py-2 text-right tabular-nums">
-                                        {formatScore(Number(sc.ca1_score) + Number(sc.ca2_score))}
-                                      </td>
-                                      <td className="px-3 py-2 text-right tabular-nums">{formatScore(sc.exam_score)}</td>
-                                      <td className="px-3 py-2 text-right font-bold tabular-nums">
-                                        {formatScore(sc.total_score)}
-                                      </td>
-                                      <td className="px-3 py-2 font-semibold text-brand">{sc.grade}</td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-
-                            <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600 tabular-nums">
-                              <span className="font-semibold text-slate-700">Grade key: </span>
-                              {legend.map((b) => `${b.grade} (${b.min}–${b.max})`).join(' · ')}
-                            </p>
-                          </>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+          {activeTab === 'attendance' && isAll && family && (
+            <ChooseChild
+              title="Attendance"
+              kids={children}
+              onOpen={selectChild}
+              side={(kid) => {
+                const rows = family.attendance.filter((a) => a.student_id === kid.id).slice(0, 90);
+                return rows.length ? `${rows.filter((a) => isHere(a.status)).length} of ${rows.length} days` : 'Not marked yet';
+              }}
+            />
+          )}
+          {activeTab === 'attendance' && activeChild && !pageLoading && (
+            <ChildAttendance key={activeChild.id} child={activeChild} records={attendance} />
           )}
 
-          {activeTab === 'attendance' && !isAll && (() => {
-            const currentMonthPrefix = new Date().toISOString().slice(0, 7);
-            const monthRows = attendance.filter((a) => a.attendance_date.startsWith(currentMonthPrefix));
-            const monthPresent = monthRows.filter((a) => a.status === 'present').length;
-            const monthLate = monthRows.filter((a) => a.status === 'late').length;
-            const monthAbsent = monthRows.filter((a) => a.status === 'absent').length;
-            const monthExcused = monthRows.filter((a) => a.status === 'excused').length;
-            const monthRate = monthRows.length > 0 ? Math.round(((monthPresent + monthLate + monthExcused) / monthRows.length) * 100) : null;
-            return (
-            <div className="space-y-4">
-              <PageHeader
-                title="Attendance History"
-                subtitle={`Overall attendance rate: ${attendancePct}% across ${attendance.length} recorded school days`}
-                actions={
-                  <ExportButton
-                    label="Attendance"
-                    title={`Attendance History · ${activeChild?.first_name ?? ''} ${activeChild?.last_name ?? ''}`.trim()}
-                    filename={`attendance-${activeChild?.admission_number}`}
-                    load={() => ({
-                      headers: ['Date', 'Status', 'Period', 'Notes'],
-                      rows: attendance.map((a) => [a.attendance_date, a.status, a.period_label || '', a.remarks || '']),
-                    })}
-                  />
-                }
-              />
-
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-                <div className="col-span-2 rounded-xl border border-slate-200 bg-white p-3.5 sm:col-span-1">
-                  <p className="text-[11px] font-medium text-slate-500">This Month</p>
-                  <p className="mt-1 text-xl font-bold text-slate-900 tabular-nums">{monthRate === null ? '—' : `${monthRate}%`}</p>
-                </div>
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5">
-                  <p className="text-[11px] font-medium text-emerald-700">Present</p>
-                  <p className="mt-1 text-xl font-bold text-emerald-800 tabular-nums">{monthPresent}</p>
-                </div>
-                <div className="rounded-xl border border-red-200 bg-red-50/70 p-3.5">
-                  <p className="text-[11px] font-medium text-red-700">Absent</p>
-                  <p className="mt-1 text-xl font-bold text-red-800 tabular-nums">{monthAbsent}</p>
-                </div>
-                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
-                  <p className="text-[11px] font-medium text-amber-800">Late</p>
-                  <p className="mt-1 text-xl font-bold text-amber-900 tabular-nums">{monthLate}</p>
-                </div>
-                <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5">
-                  <p className="text-[11px] font-medium text-blue-700">Excused</p>
-                  <p className="mt-1 text-xl font-bold text-blue-800 tabular-nums">{monthExcused}</p>
-                </div>
-              </div>
-
-              {attendance.length === 0 ? (
-                <EmptyState
-                  icon={CalendarCheck}
-                  title="No attendance records yet"
-                  description="Daily attendance marked by your child's teacher appears here."
-                />
-              ) : (
-                <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-                  <table className="w-full text-left text-sm">
-                    <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                      <tr>
-                        <th className="px-4 py-3">Date</th>
-                        <th className="px-4 py-3">Status</th>
-                        <th className="px-4 py-3">Note</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {attendance.map((a) => (
-                        <tr key={a.id}>
-                          <td className="px-4 py-3 text-xs font-medium text-slate-900">
-                            {formatDate(a.attendance_date)}
-                            {a.period_label && <span className="ml-1.5 text-[11px] text-slate-400">· {a.period_label}</span>}
-                          </td>
-                          <td className="px-4 py-3">
-                            <StatusText
-                              tone={
-                                a.status === 'present'
-                                  ? 'success'
-                                  : a.status === 'late'
-                                  ? 'warning'
-                                  : a.status === 'excused'
-                                  ? 'info'
-                                  : 'danger'
-                              }
-                              label={a.status}
-                            />
-                          </td>
-                          <td className="px-4 py-3 text-xs text-slate-500">{a.remarks || '—'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-            );
-          })()}
-
-          {activeTab === 'fees' && !isAll && (
-            <div className="space-y-6">
-              <PageHeader
-                title="School Fees & Receipts"
-                subtitle={
-                  onlinePaymentsEnabled
-                    ? 'View your fee breakdown, pay securely online, or use the school bank details.'
-                    : 'View your fee breakdown, school bank transfer details, and verified receipts.'
-                }
-              />
-
-              {settings?.bank_account_number && (
-                <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-xs text-slate-800">
-                  <p className="font-semibold text-slate-900">School Bank Transfer Account</p>
-                  <p className="mt-1 font-mono">
-                    {settings.bank_name} · {settings.bank_account_number} · {settings.bank_account_name}
-                  </p>
-                </div>
-              )}
-
-              <div className="space-y-3">
-                {fees.length === 0 ? (
-                  <EmptyState
-                    icon={CreditCard}
-                    title="No fee invoices assigned"
-                    description="Termly fee invoices for your child will appear here."
-                  />
-                ) : (
-                  fees.map((f) => {
-                    const balance = Math.max(0, Number(f.amount_due) - Number(f.amount_paid));
-                    const latestProof = paymentProofs.find((pr) => pr.student_fee_id === f.id);
-                    const hasPendingProof = latestProof?.status === 'pending';
-                    const wasRejected = latestProof?.status === 'rejected' && balance > 0;
-                    return (
-                      <div key={f.id} className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                          <div>
-                            <h3 className="text-sm font-bold text-slate-900">
-                              {f.fee_category?.name} · {f.term?.name}
-                            </h3>
-                            <p className="mt-1 text-xs text-slate-600 tabular-nums">
-                              Due: {formatNaira(f.amount_due, symbol)} · Paid: {formatNaira(f.amount_paid, symbol)} ·
-                              Balance: <span className="font-bold text-slate-900">{formatNaira(balance, symbol)}</span>
-                            </p>
-                            {wasRejected && latestProof.rejection_reason && (
-                              <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-800">
-                                Last proof rejected: {latestProof.rejection_reason}
-                              </p>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <StatusText
-                              tone={
-                                hasPendingProof
-                                  ? 'warning'
-                                  : f.status === 'paid'
-                                  ? 'success'
-                                  : f.status === 'partial'
-                                  ? 'warning'
-                                  : 'danger'
-                              }
-                              label={hasPendingProof ? 'Awaiting confirmation' : f.status}
-                            />
-                            {balance > 0 && !hasPendingProof && (
-                              <button
-                                type="button"
-                                onClick={() => setBankTransferFee(f)}
-                                className="min-h-[42px] rounded-lg border border-brand/30 bg-blue-50 px-3.5 text-xs font-semibold text-brand hover:bg-blue-100"
-                              >
-                                Pay by Bank Transfer
-                              </button>
-                            )}
-                            {onlinePaymentsEnabled && balance > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => handlePayWithFlutterwave(f)}
-                                className="min-h-[42px] rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700"
-                              >
-                                Pay {formatNaira(balance, symbol)}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-
-              {payments.length > 0 && (
-                <section className="rounded-xl border border-slate-200 bg-white p-5">
-                  <h2 className="mb-3 text-sm font-semibold text-slate-900">Verified Payment Receipts</h2>
-                  <div className="divide-y divide-slate-100">
-                    {payments.map((p) => (
-                      <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs">
-                        <div>
-                          <p className="font-mono font-semibold text-slate-900">{p.receipt_number}</p>
-                          <p className="text-slate-500">
-                            {formatNaira(p.amount, symbol)} · {p.payment_method.replace('_', ' ')} ·{' '}
-                            {formatDateTime(p.paid_at)}
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const schoolName = activeSchool?.name || school.name;
-                              const file = await buildPaymentReceiptPdf({
-                                schoolName,
-                                schoolAddress: activeSchool?.address ?? school.address,
-                                payment: p,
-                                currencySymbol: symbol,
-                              });
-                              const studentName = p.student
-                                ? `${p.student.first_name} ${p.student.last_name}`.trim()
-                                : 'Student';
-                              const outcome = await sharePdfOnWhatsApp({
-                                file,
-                                title: `Fee Receipt · ${p.receipt_number}`,
-                                text: `${schoolName} Fee Receipt (${p.receipt_number}) for ${studentName}: ${formatNaira(p.amount, symbol)} verified.`,
-                              });
-                              if (outcome === 'fallback') {
-                                notify('info', 'PDF receipt downloaded', 'Attach the downloaded PDF inside WhatsApp.');
-                              }
-                            }}
-                            className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-3 font-semibold text-emerald-800 hover:bg-emerald-100"
-                          >
-                            <MessageCircle className="h-3.5 w-3.5" />
-                            <span>WhatsApp</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const file = await buildPaymentReceiptPdf({
-                                schoolName: activeSchool?.name || school.name,
-                                schoolAddress: activeSchool?.address ?? school.address,
-                                payment: p,
-                                currencySymbol: symbol,
-                              });
-                              downloadPdfFile(file);
-                            }}
-                            className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 px-3 font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            <Receipt className="h-3.5 w-3.5" />
-                            <span>Download PDF</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setReceiptPayment(p)}
-                            className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 px-3 font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            <span>View</span>
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
-            </div>
+          {activeTab === 'assignments' && isAll && family && (
+            <ChooseChild
+              title="Homework"
+              kids={children}
+              onOpen={selectChild}
+              side={(kid) => {
+                const left = (family.assignments || []).filter(
+                  (a) =>
+                    a.class_id === kid.current_class_id &&
+                    !(family.submissions || []).some((s) => s.assignment_id === a.id && s.student_id === kid.id)
+                ).length;
+                return left ? `${left} to finish` : 'All done';
+              }}
+            />
+          )}
+          {activeTab === 'assignments' && activeChild && !pageLoading && (
+            <ChildHomework
+              key={activeChild.id}
+              child={activeChild}
+              assignments={assignments}
+              submissions={submissions}
+              savingId={confirmingHomeworkId}
+              onDone={(a) => void handleConfirmHomeworkDone(a)}
+            />
           )}
 
-          {activeTab === 'assignments' && !isAll && (
-            <div>
-              <PageHeader
-                title="Homework"
-                subtitle="See homework given to your child and confirm when it is done."
-                helpId="parent-homework"
-              />
-              {assignments.length === 0 ? (
-                <EmptyState
-                  icon={ClipboardList}
-                  title="No homework right now"
-                  description="Homework posted by your child's teachers will appear here with due dates."
-                  helpId="parent-homework"
-                />
-              ) : (
-                <div className="space-y-3">
-                  {assignments.map((a) => {
-                    const sub = submissions.find((s) => s.assignment_id === a.id);
-                    const due = formatDueChip(a.due_date);
-                    const isDone = Boolean(sub);
-                    return (
-                      <div key={a.id} className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-brand">{a.subject?.name}</p>
-                            <h3 className="mt-1 text-base font-bold text-slate-900">
-                              {displayHomeworkTitle(a.title, a.subject?.name)}
-                            </h3>
-                          </div>
-                          <StatusText
-                            tone={isDone ? 'success' : 'warning'}
-                            label={isDone ? 'Done' : 'Pending'}
-                          />
-                        </div>
-                        <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-slate-600">{a.instructions}</p>
-                        {due && (
-                          <div className="mt-3">
-                            <span
-                              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium tabular-nums ${
-                                due.isOverdue && !isDone
-                                  ? 'border-red-200 bg-red-50 text-red-700'
-                                  : 'border-slate-200 bg-slate-50 text-slate-700'
-                              }`}
-                            >
-                              <span>{due.label}</span>
-                              <span className={due.isOverdue && !isDone ? 'text-red-600' : 'text-slate-500'}>
-                                · {due.relative}
-                              </span>
-                            </span>
-                          </div>
-                        )}
-                        <div className="mt-4 border-t border-slate-100 pt-3 text-xs">
-                          {isDone ? (
-                            <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
-                              <CheckCircle2 className="h-4 w-4" />
-                              <span>
-                                Done{sub?.submitted_at ? ` · ${formatDateTime(sub.submitted_at)}` : ''}
-                              </span>
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={confirmingHomeworkId === a.id}
-                              onClick={() => handleConfirmHomeworkDone(a)}
-                              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-brand px-4 font-semibold text-white hover:bg-brand-hover disabled:opacity-60 sm:w-auto"
-                            >
-                              <CheckCircle2 className="h-4 w-4" />
-                              <span>{confirmingHomeworkId === a.id ? 'Confirming...' : 'Confirm done'}</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+          {activeTab === 'fees' && !pageLoading && (
+            <ParentFees
+              key={selectedChildId}
+              kids={isAll ? children : children.filter((c) => c.id === selectedChildId)}
+              fees={todayFees || []}
+              payments={(isAll ? family?.payments : payments) || []}
+              proofs={todayProofs || []}
+              symbol={symbol}
+              onlinePayments={onlinePaymentsEnabled}
+              onPayOnline={(list) => void handlePayFamily(list)}
+              onProofSent={() => {
+                if (activeSchool) invalidateCachePrefix(`${activeSchool.id}:parent-`);
+                void Promise.all([loadChildDetails(), loadFamily()]);
+              }}
+              onReceipt={setReceiptPayment}
+              onMessageSchool={() => setActiveTab('communication')}
+            />
           )}
 
           {activeTab === 'timetable' && (
             <TimetableModule mode="parent" childrenList={children} selectedChildId={selectedChildId} />
           )}
-          {activeTab === 'communication' && <CommunicationModule allowAnnouncements={false} />}
+          {activeTab === 'communication' && <CommunicationModule allowAnnouncements={false} notices={notices} />}
           {activeTab === 'calendar' && <CalendarModule canManage={false} />}
         </>
       )}
@@ -1715,7 +1045,6 @@ export function ParentDashboard() {
         onClose={() => setAddChildOpen(false)}
         size="lg"
         title="Add a child"
-        subtitle="Request to link another child to your account."
       >
         <AddChildPanel
           onLinked={() => {
@@ -1728,21 +1057,6 @@ export function ParentDashboard() {
         open={bulkChildrenOpen}
         onClose={() => setBulkChildrenOpen(false)}
         onSubmitted={() => void loadChildren()}
-      />
-
-      <BankTransferModal
-        open={Boolean(bankTransferFee)}
-        onClose={() => {
-          setBankTransferFee(null);
-          setBankTransferBatch(undefined);
-        }}
-        fee={bankTransferFee}
-        batch={bankTransferBatch}
-        currencySymbol={symbol}
-        onSubmitted={() => {
-          if (activeSchool) invalidateCachePrefix(`${activeSchool.id}:parent-`);
-          void Promise.all([loadChildDetails(), loadFamily()]);
-        }}
       />
 
       <ProductTour

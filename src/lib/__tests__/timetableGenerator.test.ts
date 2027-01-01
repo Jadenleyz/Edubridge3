@@ -28,7 +28,7 @@ describe('generateTimetable unplaced explanations', () => {
     expect(result.unplaced.math).toBe(1);
     expect(result.unplacedDetails).toHaveLength(1);
     expect(result.unplacedDetails[0].cause).toBe('teacher_max_cap');
-    expect(result.unplacedDetails[0].suggestion).toContain('daily limit');
+    expect(result.unplacedDetails[0].suggestion).toContain('on every free day');
   });
 
   it('identifies teacher_clash when teacher is booked in another class during remaining open slots', () => {
@@ -254,16 +254,16 @@ describe('analysePlan grouped warnings', () => {
     const result = analysePlan(input);
     const overFindings = result.findings.filter((f) => f.severity === 'blocker' && f.id === 'teachers-over');
     expect(overFindings).toHaveLength(1);
-    expect(overFindings[0].message).toContain('3 teachers exceed');
+    expect(overFindings[0].message).toContain('3 teachers have more than');
     expect(overFindings[0].details).toEqual([
-      'Peter Dikio: 40/30 lessons',
-      'Yetunde Lawal: 36/30 lessons',
-      'Grace Etete: 32/30 lessons',
+      'Peter Dikio: 40 of 30',
+      'Yetunde Lawal: 36 of 30',
+      'Grace Etete: 32 of 30',
     ]);
     expect(overFindings[0].suggestedTeacherMax).toBe(8);
 
     const summary = describePlanForAi(input, result);
-    expect(summary).toContain('Peter Dikio: 40/30 lessons');
+    expect(summary).toContain('Peter Dikio: 40 of 30');
   });
 
   it('groups repeated subjects, single-lesson doubles, and unassigned subjects into one finding each', () => {

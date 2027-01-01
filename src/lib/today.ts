@@ -133,7 +133,9 @@ export function buildParentToday(i: ParentTodayInput): ParentTodayItem[] {
       label: several
         ? `${child.first_name} has ${due.length} homework to finish`
         : `${due.length} homework to finish`,
-      detail: [due[0].assignment.subject?.name, dueText(due[0].days)].filter(Boolean).join(' · '),
+      detail: due[0].assignment.subject?.name
+        ? `${due[0].assignment.subject.name}, ${dueText(due[0].days).replace(/^Due/, 'due')}`
+        : dueText(due[0].days),
       action: 'See homework',
       tab: 'assignments',
       childId: child.id,

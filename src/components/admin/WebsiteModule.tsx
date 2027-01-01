@@ -29,6 +29,8 @@ import { useStickyBarOffset, useUnsavedChangesWarning } from '../shared/Attendan
 import { ThemePickerStudio } from '../shared/ThemePickerStudio';
 import { PublicSite, type SitePage } from '../site/PublicSite';
 import { ConfirmDialog, PageHeader } from '../ui/Primitives';
+import { Switch, SwitchRow } from '../ui/Switch';
+import { Chips } from '../ui/Chips';
 import { useToast } from '../ui/Toast';
 
 interface Draft {
@@ -37,10 +39,8 @@ interface Draft {
   theme: SchoolThemeConfig;
 }
 
-const inputCls =
-  'mt-1 min-h-[46px] w-full rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900 placeholder:text-slate-400';
-const quietBtn =
-  'inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50';
+const inputCls = 'field mt-1.5';
+const quietBtn = 'btn-plain';
 const iconBtn =
   'flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-30';
 
@@ -69,7 +69,7 @@ function Field({
 }) {
   return (
     <label className="block">
-      <span className="block text-sm font-medium text-slate-800">{label}</span>
+      <span className="label">{label}</span>
       {rows ? (
         <textarea
           value={value}
@@ -87,35 +87,6 @@ function Field({
   );
 }
 
-function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={() => onChange(!checked)}
-      className="flex h-11 w-14 shrink-0 items-center justify-center"
-    >
-      <span className={`flex h-7 w-12 items-center rounded-full p-1 transition-colors ${checked ? 'bg-brand' : 'bg-slate-300'}`}>
-        <span className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-5' : ''}`} />
-      </span>
-    </button>
-  );
-}
-
-function SwitchRow({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <div>
-        <p className="text-sm font-medium text-slate-800">{label}</p>
-        {hint && <p className="mt-0.5 text-sm text-slate-600">{hint}</p>}
-      </div>
-      <Switch checked={checked} onChange={onChange} label={label} />
-    </div>
-  );
-}
-
 function Choices<T extends string>({
   label,
   value,
@@ -129,7 +100,7 @@ function Choices<T extends string>({
 }) {
   return (
     <fieldset>
-      <legend className="text-sm font-medium text-slate-800">{label}</legend>
+      <legend className="label">{label}</legend>
       <div className="mt-2 grid grid-cols-3 gap-2.5">
         {options.map((o) => (
           <button
@@ -174,9 +145,9 @@ function ItemList<T>({
   return (
     <div className="space-y-3">
       {items.map((item, i) => (
-        <div key={i} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+        <div key={i} className="rounded-xl bg-slate-100 p-4">
           <div className="mb-1 flex items-center justify-between">
-            <p className="text-sm font-semibold capitalize text-slate-700">
+            <p className="font-bold capitalize">
               {noun} {i + 1}
             </p>
             <div className="flex">
@@ -268,18 +239,18 @@ function Panel({
   children: React.ReactNode;
 }) {
   return (
-    <section className="rounded-xl border border-slate-200 bg-white">
-      <div className="flex items-center pr-1">
-        <button type="button" onClick={onToggle} aria-expanded={open} className="flex min-h-[60px] min-w-0 flex-1 items-center gap-3 py-2 pl-4 text-left">
+    <section className="border-b border-slate-200">
+      <div className="flex items-center">
+        <button type="button" onClick={onToggle} aria-expanded={open} className="flex min-h-[68px] min-w-0 flex-1 items-center gap-3 py-2 text-left">
           <ChevronDown className={`h-5 w-5 shrink-0 text-slate-500 transition-transform ${open ? '' : '-rotate-90'}`} aria-hidden="true" />
           <span className="min-w-0">
-            <span className="block text-base font-semibold text-slate-900">{title}</span>
+            <span className="block text-base font-bold">{title}</span>
             {status && <span className="block text-sm text-slate-600">{status}</span>}
           </span>
         </button>
         {controls}
       </div>
-      {open && <div className="space-y-4 border-t border-slate-200 p-4">{children}</div>}
+      {open && <div className="space-y-5 pb-6 pt-1">{children}</div>}
     </section>
   );
 }
@@ -551,8 +522,8 @@ function WebsiteEditor({ onNavigate }: { onNavigate: (tab: string) => void }) {
             ))}
             <p className="text-sm text-slate-600">
               Choose which class levels you offer in{' '}
-              <button type="button" onClick={() => onNavigate('settings')} className="font-semibold text-brand underline">
-                School Settings
+              <button type="button" onClick={() => onNavigate('settings')} className="font-bold text-brand underline">
+                Settings
               </button>
               .
             </p>
@@ -601,13 +572,13 @@ function WebsiteEditor({ onNavigate }: { onNavigate: (tab: string) => void }) {
             </p>
             <ul className="space-y-3">
               {site.gallery.photos.map((p, i) => (
-                <li key={p.url} className="flex gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <li key={p.url} className="flex gap-3 rounded-xl bg-slate-100 p-3">
                   <img src={p.url} alt={p.caption || `Photo ${i + 1}`} className="h-20 w-24 shrink-0 rounded-lg object-cover" />
                   <div className="min-w-0 flex-1">
                     <input
                       type="text"
                       aria-label={`Caption for photo ${i + 1}`}
-                      placeholder="Caption (optional)"
+                      placeholder="What is in this photo?"
                       maxLength={100}
                       value={p.caption}
                       onChange={(e) =>
@@ -681,7 +652,7 @@ function WebsiteEditor({ onNavigate }: { onNavigate: (tab: string) => void }) {
               {(n, update) => (
                 <>
                   <Field label="Title" value={n.title} max={100} placeholder="Open day for new parents" onChange={(title) => update({ title })} />
-                  <Field label="Date (optional)" type="date" value={n.date} onChange={(date) => update({ date })} />
+                  <Field label="Date" type="date" value={n.date} onChange={(date) => update({ date })} />
                   <Field label="Details" rows={3} value={n.text} max={500} onChange={(text) => update({ text })} />
                 </>
               )}
@@ -696,8 +667,8 @@ function WebsiteEditor({ onNavigate }: { onNavigate: (tab: string) => void }) {
             <SwitchRow label="Show a directions link" hint="Opens your address in Google Maps." checked={site.contact.showMap} onChange={(showMap) => setPart('contact', { showMap })} />
             <p className="text-sm text-slate-600">
               Your address, phone, WhatsApp and email come from{' '}
-              <button type="button" onClick={() => onNavigate('settings')} className="font-semibold text-brand underline">
-                School Settings
+              <button type="button" onClick={() => onNavigate('settings')} className="font-bold text-brand underline">
+                Settings
               </button>
               .
             </p>
@@ -729,7 +700,7 @@ function WebsiteEditor({ onNavigate }: { onNavigate: (tab: string) => void }) {
   const typefaceOptions: Array<{ id: SiteTypeface; label: string; art: React.ReactNode }> = [
     { id: 'modern', label: 'Modern', art: <span className="flex h-full items-center justify-center bg-white text-3xl font-extrabold text-brand [font-family:'Schibsted_Grotesk_Variable',sans-serif]">Aa</span> },
     { id: 'classic', label: 'Classic', art: <span className="flex h-full items-center justify-center bg-white text-3xl font-semibold text-brand [font-family:'Source_Serif_4',Georgia,serif]">Aa</span> },
-    { id: 'portal', label: 'As portal', art: <span className="flex h-full items-center justify-center bg-white font-display text-3xl font-bold text-brand">Aa</span> },
+    { id: 'portal', label: 'Same as app', art: <span className="flex h-full items-center justify-center bg-white font-display text-3xl font-bold text-brand">Aa</span> },
   ];
 
   const publishButton = (
@@ -737,7 +708,7 @@ function WebsiteEditor({ onNavigate }: { onNavigate: (tab: string) => void }) {
       type="button"
       onClick={() => void publish()}
       disabled={!dirty || saving}
-      className="inline-flex min-h-[46px] flex-1 items-center justify-center rounded-lg bg-brand px-5 text-base font-semibold text-white hover:bg-brand-hover disabled:opacity-45 lg:flex-none"
+      className="btn-main flex-1 lg:flex-none"
     >
       {saving ? 'Publishing...' : dirty ? 'Publish' : 'Published'}
     </button>
@@ -747,7 +718,7 @@ function WebsiteEditor({ onNavigate }: { onNavigate: (tab: string) => void }) {
     <div className="pb-20 lg:pb-0">
       <PageHeader
         title="Website"
-        subtitle="What visitors see before they log in. Nothing changes for them until you publish."
+        subtitle="Visitors see your changes only after you publish."
         helpId="admin-website"
         actions={
           <a href="/site" target="_blank" rel="noopener noreferrer" className={quietBtn}>
@@ -758,17 +729,17 @@ function WebsiteEditor({ onNavigate }: { onNavigate: (tab: string) => void }) {
       />
 
       {stale && (
-        <p role="status" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-base text-amber-950">
+        <p role="status" className="mb-4 rounded-xl bg-amber-50 p-4 text-amber-950">
           The website was changed after you started these edits. Publishing will replace those changes with yours.
         </p>
       )}
 
       <div className="gap-6 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:items-start">
-        <div className="space-y-3">
-          <h2 className="text-lg font-bold text-slate-900">Whole website</h2>
-          <Panel title="Colours and style" status="Also changes your portal" open={openPanel === 'look'} onToggle={() => toggle('look')}>
+        <div>
+          <h2 className="border-b border-slate-200 pb-2 text-lg font-bold">Whole website</h2>
+          <Panel title="Colours and style" status="Also changes this app" open={openPanel === 'look'} onToggle={() => toggle('look')}>
             <Choices label="Lettering" value={site.typeface} options={typefaceOptions} onChange={(typeface) => setSite({ typeface })} />
-            <ThemePickerStudio value={draft.theme} onChange={(theme) => setDraft((d) => ({ ...d, theme }))} schoolName={school.name} compact />
+            <ThemePickerStudio value={draft.theme} onChange={(theme) => setDraft((d) => ({ ...d, theme }))} schoolName={school.name} />
           </Panel>
 
           <Panel
@@ -789,7 +760,7 @@ function WebsiteEditor({ onNavigate }: { onNavigate: (tab: string) => void }) {
           >
             <Field label="Message" value={site.notice.text} max={160} placeholder="Admission for next session is open" onChange={(text) => setPart('notice', { text })} />
             <label className="block">
-              <span className="block text-sm font-medium text-slate-800">Link to</span>
+              <span className="label">Link to</span>
               <select value={site.notice.link} onChange={(e) => setPart('notice', { link: e.target.value as SiteConfig['notice']['link'] })} className={inputCls}>
                 <option value="none">No link</option>
                 {site.pages.map((p) => (
@@ -801,20 +772,20 @@ function WebsiteEditor({ onNavigate }: { onNavigate: (tab: string) => void }) {
             </label>
           </Panel>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <div className="border-b border-slate-200">
             <SwitchRow
               label="WhatsApp button"
-              hint={school.whatsapp ? 'Stays on screen on every page.' : 'Add your WhatsApp number in School Settings first.'}
+              hint={school.whatsapp ? 'Stays on screen on every page.' : 'Add your WhatsApp number in Settings first.'}
               checked={site.whatsappButton}
               onChange={(whatsappButton) => setSite({ whatsappButton })}
             />
           </div>
 
-          <h2 className="pt-4 text-lg font-bold text-slate-900">Home page</h2>
+          <h2 className="border-b border-slate-200 pb-2 pt-8 text-lg font-bold">Home page</h2>
           <Panel title="Top of the home page" status="Photo, headline and main button" open={openPanel === 'hero'} onToggle={() => toggle('hero')}>
             <Choices label="Layout" value={site.hero.style} options={heroOptions} onChange={(style) => setPart('hero', { style })} />
             <div>
-              <p className="text-sm font-medium text-slate-800">School photo</p>
+              <p className="label">School photo</p>
               <div className="mt-2 flex flex-wrap items-center gap-3">
                 {draft.heroImageUrl && <img src={draft.heroImageUrl} alt="School" className="h-20 w-32 rounded-lg object-cover" />}
                 <PhotoButton
@@ -859,8 +830,10 @@ function WebsiteEditor({ onNavigate }: { onNavigate: (tab: string) => void }) {
             </ul>
           </Panel>
 
-          <h2 className="pt-4 text-lg font-bold text-slate-900">Other pages</h2>
-          <p className="text-base text-slate-600">The menu follows this order. Tap a page to change its name, words and photos.</p>
+          <div className="border-b border-slate-200 pb-3 pt-8">
+            <h2 className="text-lg font-bold">Other pages</h2>
+            <p className="text-sm text-slate-600">The menu follows this order. Tap a page to change its words and photos.</p>
+          </div>
 
           {site.pages.map((p, i) => {
             const label = pageLabel(site, p.id);
@@ -896,8 +869,8 @@ function WebsiteEditor({ onNavigate }: { onNavigate: (tab: string) => void }) {
           })}
 
           {dirty && (
-            <button type="button" className={quietBtn} onClick={() => setConfirmDiscard(true)}>
-              Discard my changes
+            <button type="button" className={`${quietBtn} btn-red mt-6 w-full sm:w-auto`} onClick={() => setConfirmDiscard(true)}>
+              Throw away my changes
             </button>
           )}
         </div>
@@ -905,19 +878,15 @@ function WebsiteEditor({ onNavigate }: { onNavigate: (tab: string) => void }) {
         {/* Live preview beside the form on large screens */}
         <div className="sticky top-20 hidden lg:block">
           <div className="mb-3 flex items-center justify-between gap-3">
-            <div className="flex rounded-lg border border-slate-300 bg-white p-1" role="group" aria-label="Preview size">
-              {(['phone', 'computer'] as const).map((w) => (
-                <button
-                  key={w}
-                  type="button"
-                  aria-pressed={previewWidth === w}
-                  onClick={() => setPreviewWidth(w)}
-                  className={`min-h-[36px] rounded-md px-4 text-sm font-semibold capitalize ${previewWidth === w ? 'bg-brand text-white' : 'text-slate-700'}`}
-                >
-                  {w}
-                </button>
-              ))}
-            </div>
+            <Chips
+              label="Preview size"
+              value={previewWidth}
+              onChange={setPreviewWidth}
+              options={[
+                { id: 'phone', label: 'Phone' },
+                { id: 'computer', label: 'Computer' },
+              ]}
+            />
             {publishButton}
           </div>
           <div className="h-[calc(100dvh-11rem)] overflow-hidden rounded-xl border border-slate-300 bg-slate-200">
@@ -926,8 +895,8 @@ function WebsiteEditor({ onNavigate }: { onNavigate: (tab: string) => void }) {
         </div>
       </div>
 
-      <div className="fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom))] z-30 flex gap-2.5 border-t border-slate-200 bg-white px-4 py-2.5 lg:hidden">
-        <button type="button" onClick={openPreview} className={`${quietBtn} min-h-[46px] flex-1 text-base`}>
+      <div className="fixed inset-x-0 bottom-[calc(65px+env(safe-area-inset-bottom))] z-20 flex gap-3 border-t border-slate-200 bg-white px-5 py-3 lg:hidden">
+        <button type="button" onClick={openPreview} className={`${quietBtn} flex-1`}>
           <Eye className="h-5 w-5" />
           <span>Preview</span>
         </button>
@@ -951,9 +920,9 @@ function WebsiteEditor({ onNavigate }: { onNavigate: (tab: string) => void }) {
       <ConfirmDialog
         open={confirmDiscard}
         onClose={() => setConfirmDiscard(false)}
-        title="Discard your changes?"
+        title="Throw away your changes?"
         message="Everything you changed since you last published will be lost."
-        confirmLabel="Discard"
+        confirmLabel="Throw away"
         onConfirm={() => {
           setDraft(published);
           setConfirmDiscard(false);

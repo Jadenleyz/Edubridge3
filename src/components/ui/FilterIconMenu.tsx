@@ -58,7 +58,7 @@ export function FilterIconMenu<T extends string>({
         onClick={() => setOpen((v) => !v)}
         className={`relative flex h-[42px] w-[42px] items-center justify-center rounded-lg border transition ${
           active
-            ? 'border-brand/40 bg-blue-50 text-brand'
+            ? 'border-brand/40 bg-slate-100 text-brand'
             : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
         }`}
       >

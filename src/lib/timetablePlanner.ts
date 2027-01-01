@@ -82,10 +82,10 @@ export function analysePlan(input: PlannerInput): PlannerResult {
     const total = rows.reduce((n, [, r]) => n + r.perWeek, 0);
 
     if (total > weekCapacity) {
-      overClasses.push(`${c.label}: ${total}/${weekCapacity} periods (+${total - weekCapacity})`);
+      overClasses.push(`${c.label} has ${total}, and the week holds ${weekCapacity}`);
     } else if (rows.length > 0 && weekCapacity - total >= Math.max(3, Math.round(weekCapacity * 0.15))) {
       const empty = weekCapacity - total;
-      gapClasses.push(`${c.label}: ${empty} empty period${empty === 1 ? '' : 's'}`);
+      gapClasses.push(`${c.label}: ${empty} free`);
     }
 
     for (const [subjectId, r] of rows) {
@@ -95,22 +95,22 @@ export function analysePlan(input: PlannerInput): PlannerResult {
       if (hasKnownTeacher) {
         loadByTeacher.set(tid, (loadByTeacher.get(tid) || 0) + r.perWeek);
       } else {
-        const label = `${subjectName(subjectId)} · ${c.label}`;
+        const label = `${subjectName(subjectId)}, ${c.label}`;
         unassigned.push(label);
         unassignedItems.push({ classId: c.id, subjectId, label });
       }
 
       if (r.double && r.perWeek < 2) {
         doubleSingleFixes.push({ classId: c.id, subjectId, patch: { double: false } });
-        doubleSingleDetails.push(`${subjectName(subjectId)} · ${c.label} (${r.perWeek}/wk)`);
+        doubleSingleDetails.push(`${subjectName(subjectId)}, ${c.label} (${r.perWeek} a week)`);
       }
       if (r.perWeek > activeDays && !r.double) {
         repeatFixes.push({ classId: c.id, subjectId, patch: { double: true } });
-        repeatDetails.push(`${subjectName(subjectId)} · ${c.label} (${r.perWeek}/wk)`);
+        repeatDetails.push(`${subjectName(subjectId)}, ${c.label} (${r.perWeek} a week)`);
       }
       if (r.heavy && !r.morning && r.perWeek >= 3) {
         heavyNotMorning.push({ classId: c.id, subjectId, patch: { morning: true } });
-        heavyDetails.push(`${subjectName(subjectId)} · ${c.label}`);
+        heavyDetails.push(`${subjectName(subjectId)}, ${c.label}`);
       }
     }
   }
@@ -121,8 +121,8 @@ export function analysePlan(input: PlannerInput): PlannerResult {
       severity: 'blocker',
       message:
         overClasses.length === 1
-          ? `1 class has more lessons than weekly periods (${overClasses[0]}).`
-          : `${overClasses.length} classes have more lessons than weekly periods (${weekCapacity}).`,
+          ? `One class has too many lessons. ${overClasses[0]}.`
+          : `${overClasses.length} classes have more lessons than the week holds (${weekCapacity}).`,
       details: overClasses.length > 1 ? overClasses : undefined,
     });
   }
@@ -185,20 +185,19 @@ export function analysePlan(input: PlannerInput): PlannerResult {
       }
     }
 
-    const capText = teacherMax > 0 ? ` (${teacherMax}/day over ${activeDays} days)` : '';
     findings.push({
       id: 'teachers-over',
       severity: 'blocker',
       message:
         overloadedTeachers.length === 1
-          ? `${overloadedTeachers[0].name} has ${overloadedTeachers[0].load} lessons planned, above the ${teacherLimit}-lesson weekly limit${capText}.`
-          : `${overloadedTeachers.length} teachers exceed the ${teacherLimit}-lesson weekly limit${capText}. Reassign some lessons or raise the daily limit.`,
+          ? `${overloadedTeachers[0].name} has ${overloadedTeachers[0].load} lessons a week. The most one teacher can take is ${teacherLimit}.`
+          : `${overloadedTeachers.length} teachers have more than ${teacherLimit} lessons a week. Give some to other teachers, or allow more a day.`,
       details:
         overloadedTeachers.length > 1
-          ? overloadedTeachers.map((t) => `${t.name}: ${t.load}/${t.limit} lessons`)
+          ? overloadedTeachers.map((t) => `${t.name}: ${t.load} of ${t.limit}`)
           : undefined,
       fixes: balanceFixes.length > 0 ? balanceFixes : undefined,
-      fixLabel: balanceFixes.length > 0 ? `Auto-balance (${balanceFixes.length})` : undefined,
+      fixLabel: balanceFixes.length > 0 ? 'Share them out' : undefined,
       suggestedTeacherMax: canRaiseDailyMax ? neededPerDay : undefined,
     });
   }
@@ -209,11 +208,11 @@ export function analysePlan(input: PlannerInput): PlannerResult {
       severity: 'warning',
       message:
         tightTeachers.length === 1
-          ? `${tightTeachers[0].name} is near the weekly limit (${tightTeachers[0].load}/${tightTeachers[0].limit} lessons). Clashes are possible.`
-          : `${tightTeachers.length} teachers are near the weekly limit (${teacherLimit} lessons). Clashes are possible.`,
+          ? `${tightTeachers[0].name} will be very busy, ${tightTeachers[0].load} of ${tightTeachers[0].limit} lessons. Some may not fit.`
+          : `${tightTeachers.length} teachers will be very busy. Some of their lessons may not fit.`,
       details:
         tightTeachers.length > 1
-          ? tightTeachers.map((t) => `${t.name}: ${t.load}/${t.limit} lessons`)
+          ? tightTeachers.map((t) => `${t.name}: ${t.load} of ${t.limit}`)
           : undefined,
     });
   }
@@ -222,7 +221,7 @@ export function analysePlan(input: PlannerInput): PlannerResult {
     findings.push({
       id: 'no-teacher',
       severity: 'warning',
-      message: `${unassigned.length} subject${unassigned.length === 1 ? ' has' : 's have'} no teacher assigned. Clashes cannot be checked for ${unassigned.length === 1 ? 'it' : 'them'}.`,
+      message: `${unassigned.length} subject${unassigned.length === 1 ? ' has' : 's have'} no teacher yet.`,
       details: unassigned,
       unassignedItems,
     });
@@ -232,10 +231,10 @@ export function analysePlan(input: PlannerInput): PlannerResult {
     findings.push({
       id: 'double-single',
       severity: 'warning',
-      message: `${doubleSingleFixes.length} subject${doubleSingleFixes.length === 1 ? ' is' : 's are'} set as a double period with only 1 lesson a week.`,
+      message: `${doubleSingleFixes.length} subject${doubleSingleFixes.length === 1 ? ' is' : 's are'} set to two lessons together, but ${doubleSingleFixes.length === 1 ? 'has' : 'have'} only one a week.`,
       details: doubleSingleDetails,
       fixes: doubleSingleFixes,
-      fixLabel: doubleSingleFixes.length === 1 ? 'Turn off double' : 'Turn off doubles',
+      fixLabel: 'Use single lessons',
     });
   }
 
@@ -243,10 +242,10 @@ export function analysePlan(input: PlannerInput): PlannerResult {
     findings.push({
       id: 'repeat-subjects',
       severity: 'tip',
-      message: `${repeatFixes.length} subject${repeatFixes.length === 1 ? '' : 's'} exceed ${activeDays} lessons a week and may repeat on the same day.`,
+      message: `${repeatFixes.length} subject${repeatFixes.length === 1 ? ' has' : 's have'} more than ${activeDays} lessons a week, so some days will have two.`,
       details: repeatDetails,
       fixes: repeatFixes,
-      fixLabel: repeatFixes.length === 1 ? 'Use double period' : 'Use double periods',
+      fixLabel: 'Put the two together',
     });
   }
 
@@ -254,7 +253,7 @@ export function analysePlan(input: PlannerInput): PlannerResult {
     findings.push({
       id: 'classes-gap',
       severity: 'tip',
-      message: `${gapClasses.length} class${gapClasses.length === 1 ? ' leaves' : 'es leave'} several periods empty.`,
+      message: `${gapClasses.length} class${gapClasses.length === 1 ? ' has' : 'es have'} many free times.`,
       details: gapClasses,
     });
   }
@@ -263,10 +262,10 @@ export function analysePlan(input: PlannerInput): PlannerResult {
     findings.push({
       id: 'heavy-morning',
       severity: 'tip',
-      message: `${heavyNotMorning.length} demanding subject${heavyNotMorning.length === 1 ? '' : 's'} (like Maths and English) can be placed in the morning.`,
+      message: `Hard subjects such as Maths can go in the morning.`,
       details: heavyDetails,
       fixes: heavyNotMorning,
-      fixLabel: 'Prefer mornings',
+      fixLabel: 'Put them in the morning',
     });
   }
 

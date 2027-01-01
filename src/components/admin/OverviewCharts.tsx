@@ -25,7 +25,7 @@ export interface OverviewChartData {
 
 function ChartEmpty({ message }: { message: string }) {
   return (
-    <div className="flex h-full items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-4 text-center text-xs text-slate-500">
+    <div className="flex h-full items-center justify-center rounded-xl bg-slate-100 px-4 text-center text-sm text-slate-600">
       {message}
     </div>
   );
@@ -57,9 +57,9 @@ export function OverviewCharts({
   return (
     <>
       <div className="mt-6 grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-2">
-        <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-          <h2 className="text-sm font-semibold text-slate-900">Student Enrolment Trends</h2>
-          <p className="mt-0.5 text-xs text-slate-500">Total enrolled students at the end of each of the last 6 months</p>
+        <section className="min-w-0 border-t border-slate-200 pt-5">
+          <h2 className="text-lg font-bold">Number of students</h2>
+          <p className="text-sm text-slate-600">Students at the end of each month</p>
           <div className="mt-4 h-64">
             {data.enrolmentTrend.some((p) => p.students > 0) ? (
               <ResponsiveContainer width="100%" height="100%">
@@ -88,9 +88,9 @@ export function OverviewCharts({
           </div>
         </section>
 
-        <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-          <h2 className="text-sm font-semibold text-slate-900">Attendance Statistics</h2>
-          <p className="mt-0.5 text-xs text-slate-500">Recent daily counts across Present, Late, and Absent</p>
+        <section className="min-w-0 border-t border-slate-200 pt-5">
+          <h2 className="text-lg font-bold">Attendance</h2>
+          <p className="text-sm text-slate-600">Here, late and absent each day</p>
           <div className="mt-4 h-64">
             {data.attendanceTrend.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
@@ -110,9 +110,9 @@ export function OverviewCharts({
           </div>
         </section>
 
-        <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-          <h2 className="text-sm font-semibold text-slate-900">Fee Collection Trends ({symbol})</h2>
-          <p className="mt-0.5 text-xs text-slate-500">Verified fee payments per month, online and manual</p>
+        <section className="min-w-0 border-t border-slate-200 pt-5">
+          <h2 className="text-lg font-bold">Fees paid ({symbol})</h2>
+          <p className="text-sm text-slate-600">Payments each month</p>
           <div className="mt-4 h-64">
             {data.feeTrend.some((p) => p.amount > 0) ? (
               <ResponsiveContainer width="100%" height="100%">
@@ -130,9 +130,9 @@ export function OverviewCharts({
           </div>
         </section>
 
-        <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-          <h2 className="text-sm font-semibold text-slate-900">Class Performance Averages</h2>
-          <p className="mt-0.5 text-xs text-slate-500">Mean total score (out of 100) per class arm</p>
+        <section className="min-w-0 border-t border-slate-200 pt-5">
+          <h2 className="text-lg font-bold">How each class is doing</h2>
+          <p className="text-sm text-slate-600">Average score in each class, out of 100</p>
           <div className="mt-4" style={{ height: Math.max(240, data.classPerformance.length * 34 + 32) }}>
             {data.classPerformance.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
@@ -151,9 +151,9 @@ export function OverviewCharts({
         </section>
       </div>
 
-      <section className="mt-4 min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-4 sm:mt-6 sm:p-5">
-        <h2 className="text-sm font-semibold text-slate-900">Academic Performance by Subject</h2>
-        <p className="mt-0.5 text-xs text-slate-500">School-wide average score breakdown across subjects</p>
+      <section className="mt-4 min-w-0 border-t border-slate-200 pt-5">
+        <h2 className="text-lg font-bold">How each subject is going</h2>
+        <p className="text-sm text-slate-600">Average score in each subject, out of 100</p>
         <div className="mt-4" style={{ height: Math.max(260, data.subjectPerformance.length * 34 + 32) }}>
           {data.subjectPerformance.length > 0 ? (
             <ResponsiveContainer width="100%" height="100%">

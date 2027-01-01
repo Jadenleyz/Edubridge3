@@ -1,16 +1,6 @@
 import { subjectsForClass } from '../../lib/scope';
 import React, { useCallback, useEffect, useState } from 'react';
-import {
-  BookText,
-  CheckCircle2,
-  ClipboardList,
-  Download,
-  FilePlus2,
-  Pencil,
-  Plus,
-  Trash2,
-  Upload,
-} from 'lucide-react';
+import { BookText, NotebookPen, Pencil, Plus, Sparkles } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { displayHomeworkTitle, formatDateTime, formatDueChip } from '../../lib/formatters';
 import { requireSupabase } from '../../lib/supabase';
@@ -22,7 +12,11 @@ import type {
   Subject,
   Teacher,
 } from '../../types/database';
-import { ConfirmDialog, EmptyState, ErrorState, Modal, PageHeader, SkeletonRows, StatusText } from '../ui/Primitives';
+import { StickyAction } from '../layout/Band';
+import { btnMain, btnPlain, textLink } from '../ui/buttons';
+import { Chips } from '../ui/Chips';
+import { List, ListRow } from '../ui/ListRow';
+import { Avatar, ConfirmDialog, EmptyState, ErrorState, Modal, PageHeader, SkeletonRows } from '../ui/Primitives';
 import { useToast } from '../ui/Toast';
 
 export function TeacherAssignmentsView({
@@ -47,7 +41,8 @@ export function TeacherAssignmentsView({
   const [createOpen, setCreateOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [reviewAssignment, setReviewAssignment] = useState<Assignment | null>(null);
-  const [submissions, setSubmissions] = useState<AssignmentSubmission[]>([]);
+  const [submissions, setSubmissions] = useState<AssignmentSubmission[] | null>(null);
+  const [showAll, setShowAll] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Create / edit fields
@@ -177,7 +172,7 @@ export function TeacherAssignmentsView({
           .eq('id', editingId)
           .eq('school_id', activeSchool.id);
         if (updateErr) throw updateErr;
-        notify('success', 'Homework updated', title.trim());
+        notify('success', 'Homework saved');
       } else {
         const { error: insertErr } = await sb.from('assignments').insert({
           school_id: activeSchool.id,
@@ -188,7 +183,7 @@ export function TeacherAssignmentsView({
           status: 'published',
         });
         if (insertErr) throw insertErr;
-        notify('success', 'Homework published', title.trim());
+        notify('success', 'Homework given', 'Parents of this class can see it now.');
       }
       setCreateOpen(false);
       setEditingId(null);
@@ -197,7 +192,7 @@ export function TeacherAssignmentsView({
       setDueDate('');
       await loadAssignments();
     } catch (err) {
-      notify('error', editingId ? 'Failed to update homework' : 'Failed to create homework', err instanceof Error ? err.message : undefined);
+      notify('error', 'Homework not saved', 'Check your connection and try again.');
     } finally {
       setSaving(false);
     }
@@ -205,6 +200,7 @@ export function TeacherAssignmentsView({
 
   const openSubmissions = async (a: Assignment) => {
     setReviewAssignment(a);
+    setSubmissions(null);
     const sb = requireSupabase();
     const { data } = await sb
       .from('assignment_submissions')
@@ -214,24 +210,40 @@ export function TeacherAssignmentsView({
     setSubmissions((data as AssignmentSubmission[]) || []);
   };
 
+  const canPost = classes.length > 0 && subjects.length > 0;
+  const addButton = canPost && !error && !loading && (
+    <button type="button" onClick={openCreateModal} className={btnMain}>
+      <Plus className="h-5 w-5" />
+      Give homework
+    </button>
+  );
+  const row = (a: Assignment) => {
+    const due = formatDueChip(a.due_date);
+    const total = classCounts[a.class_id] ?? 0;
+    const done = submissionCounts[a.id] ?? 0;
+    return (
+      <ListRow
+        key={a.id}
+        icon={NotebookPen}
+        title={displayHomeworkTitle(a.title, a.subject?.name)}
+        detail={
+          <>
+            {[a.class ? `${a.class.name} ${a.class.arm}`.trim() : '', a.subject?.name].filter(Boolean).join(', ')}
+            {due && <span className="block">{due.isOverdue ? due.label : `${due.label}, ${due.relative}`}</span>}
+          </>
+        }
+        side={total > 0 ? `${done} of ${total} done` : `${done} done`}
+        sideTone={total > 0 && done >= total ? 'good' : 'neutral'}
+        onClick={() => void openSubmissions(a)}
+      />
+    );
+  };
+  const current = assignments.filter((a) => !formatDueChip(a.due_date)?.isOverdue).reverse();
+  const earlier = assignments.filter((a) => formatDueChip(a.due_date)?.isOverdue);
+
   return (
     <div>
-      <PageHeader
-        title="Homework"
-        subtitle="Post homework to inform parents. Parents tap Confirm done once their child finishes."
-        helpId="teacher-homework"
-        actions={
-          <button
-            type="button"
-            disabled={classes.length === 0 || subjects.length === 0}
-            onClick={openCreateModal}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
-          >
-            <Plus className="h-4 w-4" />
-            <span>New Homework</span>
-          </button>
-        }
-      />
+      <PageHeader title="Homework" barActions={null} actions={addButton} />
 
       {error ? (
         <ErrorState message={error} onRetry={loadAssignments} />
@@ -239,100 +251,37 @@ export function TeacherAssignmentsView({
         <SkeletonRows rows={4} cols={3} />
       ) : assignments.length === 0 ? (
         <EmptyState
-          icon={ClipboardList}
-          title="No homework posted yet"
+          icon={NotebookPen}
+          title="No homework yet"
           description={
-            classes.length === 0 || subjects.length === 0
-              ? 'You need at least one class and subject assigned before posting homework. Ask your administrator to assign them.'
-              : 'Post short homework tasks so parents can see what is due and tap Confirm done.'
-          }
-          steps={
-            classes.length > 0 && subjects.length > 0
-              ? [
-                  'Pick the class, subject, and due date',
-                  'Write clear instructions parents can follow at home',
-                  'Track which families tapped Confirm done from this card',
-                ]
-              : undefined
+            canPost
+              ? 'Give homework and the parents of that class see it at once. They tap Done when their child finishes.'
+              : 'Ask the school office to give you your classes and subjects. Then you can give homework here.'
           }
           helpId="teacher-homework"
-          action={
-            classes.length > 0 && subjects.length > 0 ? (
-              <button
-                type="button"
-                onClick={openCreateModal}
-                className="min-h-[44px] rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover"
-              >
-                New Homework
-              </button>
-            ) : undefined
-          }
         />
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {assignments.map((a) => {
-            const cleanTitle = displayHomeworkTitle(a.title, a.subject?.name);
-            const due = formatDueChip(a.due_date);
-            const submitted = submissionCounts[a.id] ?? 0;
-            const totalStudents = classCounts[a.class_id] ?? 0;
-            const subLabel =
-              totalStudents > 0
-                ? `Done confirmations · ${submitted}/${totalStudents} done`
-                : `Done confirmations · ${submitted} done`;
-            return (
-              <div key={a.id} className="flex flex-col rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-brand">
-                      {a.class ? `${a.class.name} ${a.class.arm}` : ''}
-                      {a.subject?.name ? ` · ${a.subject.name}` : ''}
-                    </p>
-                    <h3 className="mt-1 text-base font-bold text-slate-900">{cleanTitle}</h3>
-                  </div>
-                  <StatusText tone={a.status === 'published' ? 'success' : 'neutral'} label={a.status} />
-                </div>
-
-                {a.instructions && (
-                  <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-600">{a.instructions}</p>
-                )}
-
-                {due && (
-                  <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-medium tabular-nums ${
-                        due.isOverdue
-                          ? 'border-red-200 bg-red-50 text-red-700'
-                          : 'border-slate-200 bg-slate-50 text-slate-700'
-                      }`}
-                    >
-                      <span>{due.label}</span>
-                      <span className={due.isOverdue ? 'text-red-600' : 'text-slate-500'}>· {due.relative}</span>
-                    </span>
-                  </div>
-                )}
-
-                <div className="mt-4 flex items-center gap-2 border-t border-slate-100 pt-3">
-                  <button
-                    type="button"
-                    onClick={() => openSubmissions(a)}
-                    className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-3.5 text-xs font-semibold text-slate-800 transition hover:border-slate-300 hover:bg-slate-100 tabular-nums"
-                  >
-                    {subLabel}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openEditModal(a)}
-                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    <span>Edit</span>
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+        <div className="space-y-9">
+          {current.length > 0 && (
+            <section>
+              <h2 className="text-lg font-bold">Not due yet</h2>
+              <List columns>{current.map(row)}</List>
+            </section>
+          )}
+          {earlier.length > 0 && (
+            <section>
+              <h2 className="text-lg font-bold">Past homework</h2>
+              <List columns>{(showAll ? earlier : earlier.slice(0, 10)).map(row)}</List>
+              {earlier.length > 10 && (
+                <button type="button" onClick={() => setShowAll((v) => !v)} className={textLink}>
+                  {showAll ? 'Show fewer' : `See all ${earlier.length}`}
+                </button>
+              )}
+            </section>
+          )}
         </div>
       )}
+      {addButton && <StickyAction>{addButton}</StickyAction>}
 
       <Modal
         open={createOpen}
@@ -340,90 +289,105 @@ export function TeacherAssignmentsView({
           setCreateOpen(false);
           setEditingId(null);
         }}
-        title={editingId ? 'Edit Homework' : 'New Class Homework'}
+        title={editingId ? 'Change homework' : 'Give homework'}
       >
-        <form onSubmit={handleSave} className="space-y-3.5">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Class</label>
-              <select value={classId} onChange={(e) => setClassId(e.target.value)} className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm">
+        <form onSubmit={handleSave} className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <label className="label block">
+              Class
+              <select value={classId} onChange={(e) => setClassId(e.target.value)} className="field mt-1.5">
                 {classes.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name} {c.arm}</option>
+                  <option key={c.id} value={c.id}>
+                    {c.name} {c.arm}
+                  </option>
                 ))}
               </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Subject</label>
-              <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm">
+            </label>
+            <label className="label block">
+              Subject
+              <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="field mt-1.5">
                 {subjectsForClass(subjects, links, classId).map((s) => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
                 ))}
               </select>
-            </div>
+            </label>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700">Title</label>
-            <input type="text" required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Fractions Worksheet 2" className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm" />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700">Instructions</label>
-            <textarea required rows={3} value={instructions} onChange={(e) => setInstructions(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 p-3 text-sm" />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700">Due Date</label>
-            <input type="datetime-local" required value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm" />
-          </div>
-          <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-            Parents will see this homework in their portal and can tap <span className="font-semibold text-slate-800">Confirm done</span> when completed.
-          </p>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setCreateOpen(false);
-                setEditingId(null);
-              }}
-              className="min-h-[44px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700"
-            >
-              Cancel
-            </button>
-            <button type="submit" disabled={saving} className="min-h-[44px] rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover">
-              {saving ? (editingId ? 'Saving...' : 'Publishing...') : editingId ? 'Save Changes' : 'Publish Homework'}
-            </button>
-          </div>
+          <label className="label block">
+            Title
+            <input type="text" required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="For example, Fractions" className="field mt-1.5" />
+          </label>
+          <label className="label block">
+            What should they do?
+            <textarea required rows={3} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="For example, page 24, questions 1 to 10" className="field mt-1.5" />
+          </label>
+          <label className="label block">
+            When is it due?
+            <input type="datetime-local" required value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="field mt-1.5" />
+          </label>
+          <button type="submit" disabled={saving} className="btn-main w-full">
+            {saving ? 'Saving...' : editingId ? 'Save changes' : 'Give homework'}
+          </button>
+          {!editingId && <p className="text-center text-sm text-slate-600">Parents of this class will see it.</p>}
         </form>
       </Modal>
 
       <Modal
         open={Boolean(reviewAssignment)}
         onClose={() => setReviewAssignment(null)}
-        title={`Done Confirmations · ${reviewAssignment ? displayHomeworkTitle(reviewAssignment.title, reviewAssignment.subject?.name) : ''}`}
-        subtitle="Parents who confirmed their child completed this homework."
-        size="lg"
+        title={reviewAssignment ? displayHomeworkTitle(reviewAssignment.title, reviewAssignment.subject?.name) : ''}
+        subtitle={
+          reviewAssignment
+            ? [
+                reviewAssignment.class ? `${reviewAssignment.class.name} ${reviewAssignment.class.arm}`.trim() : '',
+                reviewAssignment.subject?.name,
+                formatDueChip(reviewAssignment.due_date)?.label,
+              ]
+                .filter(Boolean)
+                .join(', ')
+            : undefined
+        }
       >
-        {submissions.length === 0 ? (
-          <p className="py-6 text-center text-sm text-slate-500">No parent confirmations yet.</p>
-        ) : (
-          <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
-            {submissions.map((sub) => (
-              <div key={sub.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
-                <div>
-                  <p className="font-semibold text-slate-900">
-                    {sub.student?.first_name} {sub.student?.last_name}{' '}
-                    {sub.student?.admission_number && (
-                      <span className="font-mono font-normal text-slate-500">({sub.student.admission_number})</span>
-                    )}
-                  </p>
-                  {sub.submitted_at && (
-                    <p className="mt-0.5 text-[11px] text-slate-500">Confirmed {formatDateTime(sub.submitted_at)}</p>
-                  )}
-                </div>
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  <span>Done</span>
-                </span>
-              </div>
-            ))}
+        {reviewAssignment && (
+          <div className="space-y-5">
+            {reviewAssignment.instructions && <p className="whitespace-pre-wrap">{reviewAssignment.instructions}</p>}
+            <button
+              type="button"
+              onClick={() => {
+                const a = reviewAssignment;
+                setReviewAssignment(null);
+                openEditModal(a);
+              }}
+              className={`${btnPlain} w-full`}
+            >
+              <Pencil className="h-5 w-5" />
+              Change this homework
+            </button>
+            <section>
+              <h3 className="text-base font-bold">Done</h3>
+              {submissions === null ? (
+                <p className="text-sm text-slate-600">Loading...</p>
+              ) : submissions.length === 0 ? (
+                <p className="text-sm text-slate-600">No parent has said it is done yet.</p>
+              ) : (
+                <List>
+                  {submissions.map((sub) => {
+                    const name = `${sub.student?.first_name ?? ''} ${sub.student?.last_name ?? ''}`.trim();
+                    return (
+                      <ListRow
+                        key={sub.id}
+                        lead={<Avatar name={name} />}
+                        title={name}
+                        detail={sub.submitted_at ? formatDateTime(sub.submitted_at) : undefined}
+                        side="Done"
+                        sideTone="good"
+                      />
+                    );
+                  })}
+                </List>
+              )}
+            </section>
           </div>
         )}
       </Modal>
@@ -658,7 +622,7 @@ export function TeacherLessonsView({
   const handleGenerateDraft = async () => {
     if (!activeSchool) return;
     if (!topic.trim()) {
-      notify('info', 'Enter a topic first', 'Add the lesson topic so the AI draft matches what you are teaching.');
+      notify('info', 'Type the topic first');
       return;
     }
     const cls = classes.find((c) => c.id === classId);
@@ -681,9 +645,9 @@ export function TeacherLessonsView({
       setAiGenerated(true);
       setAiReviewed(false);
       setAiDirtyAfterGen(false);
-      notify('success', 'AI draft ready', 'Review and edit the sections before submitting.');
+      notify('success', 'The plan is written', 'Read it and correct it before you send it.');
     } catch (err) {
-      notify('error', 'AI draft unavailable', err instanceof Error ? err.message : undefined);
+      notify('error', 'AI could not write it', err instanceof Error ? err.message : undefined);
     } finally {
       setAiBusy(null);
     }
@@ -717,9 +681,9 @@ export function TeacherLessonsView({
       setAiGenerated(true);
       setAiReviewed(false);
       setAiDirtyAfterGen(false);
-      notify('success', 'Section updated', 'Please review before saving.');
+      notify('success', 'Written again', 'Read it before you save.');
     } catch (err) {
-      notify('error', 'Could not regenerate section', err instanceof Error ? err.message : undefined);
+      notify('error', 'AI could not write it', err instanceof Error ? err.message : undefined);
     } finally {
       setAiBusy(null);
     }
@@ -728,7 +692,7 @@ export function TeacherLessonsView({
   const handleSavePlan = async (status: 'draft' | 'submitted') => {
     if (!activeSchool || !teacher) return;
     if (!topic.trim() || !content.trim()) {
-      notify('error', 'Topic and content are required');
+      notify('error', 'Not finished yet', 'Add the topic and what happens in the lesson.');
       return;
     }
     setSavingMode(status);
@@ -795,11 +759,11 @@ export function TeacherLessonsView({
       const successTitle =
         status === 'submitted'
           ? editingStatus === 'submitted'
-            ? 'Lesson plan updated'
+            ? 'Lesson plan saved'
             : editingStatus === 'approved'
-              ? 'Updated lesson plan resubmitted'
-              : 'Lesson plan submitted for approval'
-          : 'Lesson plan draft saved';
+              ? 'Lesson plan sent again'
+              : 'Lesson plan sent to the school'
+          : 'Lesson plan saved';
       notify('success', successTitle, topic.trim());
       setModalOpen(false);
       setExitPromptOpen(false);
@@ -807,7 +771,7 @@ export function TeacherLessonsView({
       resetForm();
       await loadNotes();
     } catch (err) {
-      notify('error', 'Failed to save lesson plan', err instanceof Error ? err.message : undefined);
+      notify('error', 'Lesson plan not saved', err instanceof Error ? err.message : undefined);
     } finally {
       setSavingMode(null);
     }
@@ -820,11 +784,11 @@ export function TeacherLessonsView({
       const sb = requireSupabase();
       const { error } = await sb.from('lesson_notes').delete().eq('id', deleteTarget.id);
       if (error) throw error;
-      notify('success', 'Draft deleted', deleteTarget.topic);
+      notify('success', 'Lesson plan deleted');
       setDeleteTarget(null);
       await loadNotes();
     } catch (err) {
-      notify('error', 'Could not delete draft', err instanceof Error ? err.message : undefined);
+      notify('error', 'Could not delete it', err instanceof Error ? err.message : undefined);
     } finally {
       setDeleting(false);
     }
@@ -865,12 +829,6 @@ export function TeacherLessonsView({
     window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
   };
 
-  const statusMeta = (st?: string) => {
-    if (st === 'approved') return { label: 'Approved', cls: 'border-emerald-200 bg-emerald-50 text-emerald-800' };
-    if (st === 'submitted') return { label: 'Submitted', cls: 'border-amber-200 bg-amber-50 text-amber-800' };
-    return { label: 'Draft', cls: 'border-slate-200 bg-slate-100 text-slate-700' };
-  };
-
   const draftCount = notes.filter((n) => (n.status || 'draft') === 'draft').length;
   const submittedCount = notes.filter((n) => n.status === 'submitted').length;
   const approvedCount = notes.filter((n) => n.status === 'approved').length;
@@ -879,48 +837,74 @@ export function TeacherLessonsView({
 
   const showAiBanner = aiGenerated && !aiReviewed && !aiDirtyAfterGen;
 
+  const canWrite = classes.length > 0 && subjects.length > 0;
+  const addButton = canWrite && (
+    <button
+      type="button"
+      onClick={() => {
+        resetForm();
+        setModalOpen(true);
+      }}
+      className={btnMain}
+    >
+      <Plus className="h-5 w-5" />
+      Write a lesson plan
+    </button>
+  );
+  const EMPTY_TEXT = {
+    draft: ['No plans in progress', 'Plans you save but do not send stay here.'],
+    submitted: ['Nothing waiting', 'Plans you send to the school stay here until they are approved.'],
+    approved: ['No approved plans yet', 'Plans the school approves show here.'],
+  }[statusFilter];
+  const againLink = (section: 'objectives' | 'content' | 'resources' | 'assessment') =>
+    aiGenerated ? (
+      <button type="button" disabled={aiBusy !== null} onClick={() => handleRegenerateSection(section)} className={`${textLink} text-sm disabled:opacity-50`}>
+        {aiBusy === section ? 'Writing...' : 'Write again'}
+      </button>
+    ) : null;
+  const section = (
+    id: 'objectives' | 'content' | 'resources' | 'assessment',
+    label: string,
+    value: string,
+    set: (v: string) => void,
+    placeholder: string,
+    rows: number
+  ) => (
+    <div>
+      <div className="flex min-h-[28px] items-center justify-between gap-3">
+        <label htmlFor={`plan-${id}`} className="label">
+          {label}
+        </label>
+        {againLink(id)}
+      </div>
+      <textarea
+        id={`plan-${id}`}
+        rows={rows}
+        value={value}
+        onChange={(e) => {
+          set(e.target.value);
+          markContentEdited();
+        }}
+        placeholder={placeholder}
+        className="field mt-1.5"
+      />
+    </div>
+  );
+
   return (
     <div>
-      <PageHeader
-        title="Lesson Plans"
-        subtitle="Draft weekly lesson plans aligned to the Nigerian NERDC curriculum, link them to timetable periods, and submit for approval."
-        actions={
-          <button
-            type="button"
-            disabled={classes.length === 0 || subjects.length === 0}
-            onClick={() => {
-              resetForm();
-              setModalOpen(true);
-            }}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
-          >
-            <FilePlus2 className="h-4 w-4" />
-            <span>New Lesson Plan</span>
-          </button>
-        }
-      />
-
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-1.5">
-          {([
-            { id: 'draft' as const, label: `Draft (${draftCount})` },
-            { id: 'submitted' as const, label: `Submitted (${submittedCount})` },
-            { id: 'approved' as const, label: `Approved (${approvedCount})` },
-          ]).map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => setStatusFilter(opt.id)}
-              className={`min-h-[36px] rounded-lg border px-3 text-xs font-semibold ${
-                statusFilter === opt.id
-                  ? 'border-brand bg-brand text-white'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
+      <PageHeader title="Lesson plans" barActions={null} actions={addButton} />
+      <div className="mb-5">
+        <Chips
+          label="Lesson plans"
+          value={statusFilter}
+          onChange={setStatusFilter}
+          options={[
+            { id: 'draft', label: draftCount ? `Not sent, ${draftCount}` : 'Not sent' },
+            { id: 'submitted', label: submittedCount ? `Waiting, ${submittedCount}` : 'Waiting' },
+            { id: 'approved', label: approvedCount ? `Approved, ${approvedCount}` : 'Approved' },
+          ]}
+        />
       </div>
 
       {loading ? (
@@ -928,396 +912,188 @@ export function TeacherLessonsView({
       ) : filteredNotes.length === 0 ? (
         <EmptyState
           icon={BookText}
-          title="No lesson plans yet"
-          description="Create weekly lesson plans manually or click Generate Draft with AI to start faster."
-          action={
-            classes.length > 0 && subjects.length > 0 ? (
-              <button
-                type="button"
-                onClick={() => {
-                  resetForm();
-                  setModalOpen(true);
-                }}
-                className="min-h-[40px] rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover"
-              >
-                New Lesson Plan
-              </button>
-            ) : undefined
-          }
+          title={EMPTY_TEXT[0]}
+          description={canWrite ? EMPTY_TEXT[1] : 'Ask the school office to give you your classes and subjects first.'}
         />
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {filteredNotes.map((n) => {
-            const sm = statusMeta(n.status);
-            return (
-              <div key={n.id} className="flex flex-col rounded-xl border border-slate-200 bg-white p-5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-brand">
-                      Week {n.week_number} · {n.class ? `${n.class.name} ${n.class.arm}` : ''} · {n.subject?.name}
-                    </p>
-                    <h3 className="mt-1 text-base font-bold text-slate-900">{n.topic}</h3>
-                    <p className="mt-0.5 text-[11px] text-slate-500">
-                      {n.duration_minutes || 40} mins
-                      {n.scheduled_for ? ` · ${n.scheduled_for}` : ''}
-                    </p>
-                  </div>
-                  <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${sm.cls}`}>
-                    {sm.label}
-                  </span>
-                </div>
-
-                {n.ai_generated && !n.ai_reviewed && (
-                  <p className="mt-2 inline-flex w-fit items-center gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
-                    <span>AI generated, please review</span>
-                  </p>
-                )}
-
-                {n.objectives && (
-                  <p className="mt-2 line-clamp-2 text-xs text-slate-500">
-                    <strong className="text-slate-700">Objectives:</strong> {n.objectives}
-                  </p>
-                )}
-                <p className="mt-1.5 line-clamp-3 whitespace-pre-wrap text-xs leading-relaxed text-slate-700">
-                  {n.content}
-                </p>
-
-                {n.reviewer_comment && (
-                  <div className="mt-2 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-[11px] text-blue-900">
-                    <strong>Reviewer comment:</strong> {n.reviewer_comment}
-                  </div>
-                )}
-
-                <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                  {n.material_url ? (
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadMaterial(n.material_url!)}
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand hover:underline"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      <span>Material</span>
-                    </button>
-                  ) : (
-                    <span />
-                  )}
-                  <div className="flex items-center gap-2">
-                    {(n.status === 'draft' || !n.status) && (
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(n)}
-                        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 text-xs font-semibold text-red-700 hover:bg-red-100"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>Delete</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => openEditPlan(n)}
-                      className="min-h-[34px] rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                    >
-                      {n.status === 'approved' ? 'View / Edit' : 'Edit Plan'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        <List columns>
+          {filteredNotes.map((n) => (
+            <ListRow
+              key={n.id}
+              icon={BookText}
+              title={n.topic}
+              detail={
+                <>
+                  {[n.class ? `${n.class.name} ${n.class.arm}`.trim() : '', n.subject?.name, `week ${n.week_number}`].filter(Boolean).join(', ')}
+                  {n.reviewer_comment && <span className="block font-semibold text-slate-900">The school wrote: {n.reviewer_comment}</span>}
+                </>
+              }
+              side={n.ai_generated && !n.ai_reviewed ? 'Read it first' : undefined}
+              sideTone="warn"
+              onClick={() => openEditPlan(n)}
+            />
+          ))}
+        </List>
       )}
+      {addButton && <StickyAction>{addButton}</StickyAction>}
 
-      {/* Create / Edit Lesson Plan Modal */}
-      <Modal
-        open={modalOpen}
-        onClose={requestCloseModal}
-        title={editingId ? 'Edit Lesson Plan' : 'New Lesson Plan'}
-        subtitle="Fill in the topic and optionally generate a Nigerian NERDC-aligned draft with AI."
-        size="lg"
-      >
-        <div className="space-y-3.5 text-xs">
+      <Modal open={modalOpen} onClose={requestCloseModal} title={editingId ? 'Lesson plan' : 'Write a lesson plan'} size="lg">
+        <div className="space-y-4">
           {lastReviewerComment && (
-            <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-blue-900">
-              <strong>Reviewer comment:</strong> {lastReviewerComment}
+            <div className="rounded-xl bg-slate-100 p-4">
+              <p className="text-sm text-slate-600">The school wrote</p>
+              <p>{lastReviewerComment}</p>
             </div>
           )}
-
-          {showAiBanner && (
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-amber-950">
-              <span className="font-semibold">AI generated, please review — edit any section before saving to confirm.</span>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-            <div>
-              <label className="block font-medium text-slate-700">Class</label>
-              <select
-                value={classId}
-                onChange={(e) => setClassId(e.target.value)}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm"
-              >
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <label className="label block">
+              Class
+              <select value={classId} onChange={(e) => setClassId(e.target.value)} className="field mt-1.5">
                 {classes.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name} {c.arm}
                   </option>
                 ))}
               </select>
-            </div>
-            <div>
-              <label className="block font-medium text-slate-700">Subject</label>
-              <select
-                value={subjectId}
-                onChange={(e) => setSubjectId(e.target.value)}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm"
-              >
+            </label>
+            <label className="label block">
+              Subject
+              <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="field mt-1.5">
                 {subjectsForClass(subjects, links, classId).map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
                   </option>
                 ))}
               </select>
-            </div>
-            <div>
-              <label className="block font-medium text-slate-700">Week #</label>
+            </label>
+            <label className="label block">
+              Week
               <input
                 type="number"
                 min={1}
                 max={15}
                 value={weekNumber}
                 onChange={(e) => setWeekNumber(Math.max(1, Number(e.target.value) || 1))}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                className="field mt-1.5"
               />
-            </div>
-            <div>
-              <label className="block font-medium text-slate-700">Duration (mins)</label>
+            </label>
+            <label className="label block">
+              Minutes
               <input
                 type="number"
                 min={15}
                 max={180}
                 value={durationMinutes}
                 onChange={(e) => setDurationMinutes(Math.max(15, Number(e.target.value) || 40))}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                className="field mt-1.5"
               />
-            </div>
+            </label>
           </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="sm:col-span-2">
-              <label className="block font-medium text-slate-700">Topic *</label>
-              <input
-                type="text"
-                required
-                value={topic}
-                onChange={(e) => setTopic(e.target.value)}
-                placeholder="e.g. Introduction to Algebraic Expressions"
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block font-medium text-slate-700">Scheduled Date</label>
-              <input
-                type="date"
-                value={scheduledFor}
-                onChange={(e) => setScheduledFor(e.target.value)}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
-              />
-            </div>
+          <label className="label block">
+            Topic
+            <input
+              type="text"
+              required
+              value={topic}
+              onChange={(e) => setTopic(e.target.value)}
+              placeholder="For example, Adding fractions"
+              className="field mt-1.5"
+            />
+          </label>
+          <div>
+            <button type="button" disabled={aiBusy !== null} onClick={handleGenerateDraft} className={`${btnPlain} w-full`}>
+              <Sparkles className="h-5 w-5" />
+              {aiBusy === 'all' ? 'Writing...' : 'Write it for me with AI'}
+            </button>
+            <p className="mt-2 text-sm text-slate-600">
+              {showAiBanner ? 'AI wrote this. Read it and correct it before you send it.' : 'Type the topic first. You can change everything after.'}
+            </p>
           </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
-            <label className="flex flex-1 flex-wrap items-center gap-2 font-medium text-slate-700">
-              <span>Linked Timetable Period:</span>
-              <select
-                value={timetableSlotId}
-                onChange={(e) => setTimetableSlotId(e.target.value)}
-                className="min-h-[36px] min-w-[180px] rounded-md border border-slate-200 bg-white px-2 text-xs"
-              >
+          {section('objectives', 'What will they learn?', objectives, setObjectives, 'After this lesson, students can...', 2)}
+          {section('content', 'What happens in the lesson?', content, setContent, 'How you start, what you explain, what students do', 5)}
+          {section('resources', 'What do you need?', resources, setResources, 'Textbook, charts, chalkboard', 2)}
+          {section('assessment', 'How will you check they understood?', assessment, setAssessment, 'Classwork questions or homework', 2)}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="label block">
+              Date
+              <input type="date" value={scheduledFor} onChange={(e) => setScheduledFor(e.target.value)} className="field mt-1.5" />
+            </label>
+            <label className="label block">
+              Period on your timetable
+              <select value={timetableSlotId} onChange={(e) => setTimetableSlotId(e.target.value)} className="field mt-1.5">
                 <option value="">None</option>
                 {matchingSlots.map((slot) => (
                   <option key={slot.id} value={slot.id}>
-                    {DAY_SHORT[slot.day_of_week] || `Day ${slot.day_of_week}`} P{slot.period_index} ({slot.start_time}–{slot.end_time})
+                    {DAY_SHORT[slot.day_of_week] || `Day ${slot.day_of_week}`}, {slot.start_time.slice(0, 5)} to {slot.end_time.slice(0, 5)}
                   </option>
                 ))}
               </select>
             </label>
-            <button
-              type="button"
-              disabled={aiBusy !== null}
-              onClick={handleGenerateDraft}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-brand/30 bg-brand/5 px-3.5 text-xs font-semibold text-brand hover:bg-brand/10 disabled:opacity-50"
-            >
-              <span className="font-semibold">
-                {aiBusy === 'all' ? 'Generating draft...' : 'Generate Draft with AI'}
-              </span>
-            </button>
           </div>
-
-          <div>
-            <div className="flex items-center justify-between">
-              <label className="font-medium text-slate-700">Learning Objectives</label>
-              <button
-                type="button"
-                disabled={aiBusy !== null}
-                onClick={() => handleRegenerateSection('objectives')}
-                className="text-[11px] font-semibold text-brand hover:underline disabled:opacity-50"
-              >
-                {aiBusy === 'objectives' ? 'Regenerating...' : 'Regenerate'}
-              </button>
-            </div>
-            <textarea
-              rows={2}
-              value={objectives}
-              onChange={(e) => {
-                setObjectives(e.target.value);
-                markContentEdited();
-              }}
-              placeholder="By the end of the lesson, students should be able to..."
-              className="mt-1 w-full rounded-lg border border-slate-200 p-2.5 text-sm"
-            />
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between">
-              <label className="font-medium text-slate-700">Lesson Content & Activities *</label>
-              <button
-                type="button"
-                disabled={aiBusy !== null}
-                onClick={() => handleRegenerateSection('content')}
-                className="text-[11px] font-semibold text-brand hover:underline disabled:opacity-50"
-              >
-                {aiBusy === 'content' ? 'Regenerating...' : 'Regenerate'}
-              </button>
-            </div>
-            <textarea
-              required
-              rows={5}
-              value={content}
-              onChange={(e) => {
-                setContent(e.target.value);
-                markContentEdited();
-              }}
-              placeholder="Step-by-step introduction, explanation, teacher & student activities..."
-              className="mt-1 w-full rounded-lg border border-slate-200 p-2.5 text-sm"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <div className="flex items-center justify-between">
-                <label className="font-medium text-slate-700">Teaching Resources</label>
-                <button
-                  type="button"
-                  disabled={aiBusy !== null}
-                  onClick={() => handleRegenerateSection('resources')}
-                  className="text-[11px] font-semibold text-brand hover:underline disabled:opacity-50"
-                >
-                  {aiBusy === 'resources' ? 'Regenerating...' : 'Regenerate'}
-                </button>
-              </div>
-              <textarea
-                rows={2}
-                value={resources}
-                onChange={(e) => {
-                  setResources(e.target.value);
-                  markContentEdited();
-                }}
-                placeholder="Charts, textbooks, chalkboard, flashcards..."
-                className="mt-1 w-full rounded-lg border border-slate-200 p-2.5 text-sm"
-              />
-            </div>
-            <div>
-              <div className="flex items-center justify-between">
-                <label className="font-medium text-slate-700">Assessment / Evaluation</label>
-                <button
-                  type="button"
-                  disabled={aiBusy !== null}
-                  onClick={() => handleRegenerateSection('assessment')}
-                  className="text-[11px] font-semibold text-brand hover:underline disabled:opacity-50"
-                >
-                  {aiBusy === 'assessment' ? 'Regenerating...' : 'Regenerate'}
-                </button>
-              </div>
-              <textarea
-                rows={2}
-                value={assessment}
-                onChange={(e) => {
-                  setAssessment(e.target.value);
-                  markContentEdited();
-                }}
-                placeholder="Classwork questions, exit ticket, homework..."
-                className="mt-1 w-full rounded-lg border border-slate-200 p-2.5 text-sm"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="flex items-center gap-2 font-medium text-slate-700">
-              <Upload className="h-3.5 w-3.5" />
-              <span>Attach PDF / Document (optional)</span>
-            </label>
+          <label className="label block">
+            Add a file (PDF, Word or picture)
             <input
               type="file"
               accept=".pdf,.doc,.docx,image/png,image/jpeg"
               onChange={(e) => setFile(e.target.files?.[0] || null)}
-              className="mt-1 block w-full text-xs text-slate-600"
+              className="mt-1.5 block w-full text-sm text-slate-600 file:mr-3 file:min-h-[44px] file:rounded-xl file:border-0 file:bg-slate-100 file:px-4 file:font-bold file:text-slate-900"
             />
-          </div>
+          </label>
+          {existingMaterialUrl && !file && (
+            <button type="button" onClick={() => void handleDownloadMaterial(existingMaterialUrl)} className={textLink}>
+              Open the file you added
+            </button>
+          )}
 
-          <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-3">
-            <button
-              type="button"
-              onClick={requestCloseModal}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 font-semibold text-slate-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={savingMode !== null}
-              onClick={() => handleSavePlan('draft')}
-              className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
-            >
-              {savingMode === 'draft'
-                ? 'Saving...'
-                : editingStatus === 'submitted' || editingStatus === 'approved'
-                  ? 'Save as Draft'
-                  : 'Save Draft'}
-            </button>
-            <button
-              type="button"
-              disabled={savingMode !== null}
-              onClick={() => handleSavePlan('submitted')}
-              className="min-h-[40px] rounded-lg bg-brand px-4 font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
-            >
+          <div className="grid gap-2.5 border-t border-slate-200 pt-4 sm:grid-cols-2">
+            <button type="button" disabled={savingMode !== null} onClick={() => handleSavePlan('submitted')} className="btn-main sm:order-last">
               {savingMode === 'submitted'
-                ? editingStatus === 'submitted'
-                  ? 'Updating...'
-                  : 'Submitting...'
+                ? 'Sending...'
                 : editingStatus === 'submitted'
-                  ? 'Update Plan'
-                  : editingStatus === 'approved'
-                    ? 'Save & Resubmit'
-                    : 'Submit for Approval'}
+                ? 'Save changes'
+                : editingStatus === 'approved'
+                ? 'Save and send again'
+                : 'Send to the school'}
+            </button>
+            <button type="button" disabled={savingMode !== null} onClick={() => handleSavePlan('draft')} className="btn-plain">
+              {savingMode === 'draft' ? 'Saving...' : editingStatus === 'submitted' || editingStatus === 'approved' ? 'Take back and save' : 'Save for later'}
             </button>
           </div>
+          {editingId && editingStatus === 'draft' && (
+            <button
+              type="button"
+              onClick={() => {
+                const plan = notes.find((n) => n.id === editingId);
+                setModalOpen(false);
+                if (plan) setDeleteTarget(plan);
+              }}
+              className="min-h-[44px] text-sm font-bold text-red-700 underline underline-offset-4"
+            >
+              Delete this plan
+            </button>
+          )}
         </div>
       </Modal>
 
-      {/* Unsaved draft prompt */}
-      <Modal
-        open={exitPromptOpen}
-        onClose={() => setExitPromptOpen(false)}
-        title="Save this lesson plan draft?"
-        subtitle="You have unsaved changes. Save as a draft before leaving, or discard them."
-        size="sm"
-      >
-        <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+      <Modal open={exitPromptOpen} onClose={() => setExitPromptOpen(false)} title="Save this lesson plan?" size="sm">
+        <div className="grid gap-2.5">
           <button
             type="button"
-            onClick={() => setExitPromptOpen(false)}
-            className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            disabled={savingMode !== null}
+            onClick={async () => {
+              if (!topic.trim() || !content.trim()) {
+                setExitPromptOpen(false);
+                notify('info', 'Not finished yet', 'Add the topic and what happens in the lesson, then save.');
+                return;
+              }
+              await handleSavePlan('draft');
+            }}
+            className="btn-main"
           >
-            Keep editing
+            {savingMode === 'draft' ? 'Saving...' : 'Save for later'}
+          </button>
+          <button type="button" onClick={() => setExitPromptOpen(false)} className="btn-plain">
+            Keep writing
           </button>
           <button
             type="button"
@@ -1326,24 +1102,9 @@ export function TeacherLessonsView({
               setModalOpen(false);
               resetForm();
             }}
-            className="min-h-[40px] rounded-lg border border-red-200 bg-red-50 px-4 text-xs font-semibold text-red-700 hover:bg-red-100"
+            className="btn-plain btn-red"
           >
-            Discard
-          </button>
-          <button
-            type="button"
-            disabled={savingMode !== null}
-            onClick={async () => {
-              if (!topic.trim() || !content.trim()) {
-                setExitPromptOpen(false);
-                notify('info', 'Add topic and content first', 'Both Topic and Lesson Content are needed to save a draft.');
-                return;
-              }
-              await handleSavePlan('draft');
-            }}
-            className="min-h-[40px] rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
-          >
-            {savingMode === 'draft' ? 'Saving...' : 'Save draft'}
+            Do not save
           </button>
         </div>
       </Modal>
@@ -1353,9 +1114,9 @@ export function TeacherLessonsView({
         onClose={() => setDeleteTarget(null)}
         onConfirm={() => void handleDeleteDraft()}
         loading={deleting}
-        title="Delete draft lesson plan?"
-        message={`Delete "${deleteTarget?.topic || 'this draft'}"? This cannot be undone.`}
-        confirmLabel="Delete draft"
+        title="Delete this plan?"
+        message={`"${deleteTarget?.topic || 'This plan'}" will be deleted. You cannot get it back.`}
+        confirmLabel="Delete"
         destructive
       />
     </div>

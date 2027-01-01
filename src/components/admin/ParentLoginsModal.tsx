@@ -1,6 +1,5 @@
 import { Copy, MessageCircle } from 'lucide-react';
 import { useSchool } from '../../context/AuthContext';
-import { downloadCsv } from '../../lib/formatters';
 import type { ParentLogin } from '../../lib/parentAccounts';
 import { Modal } from '../ui/Primitives';
 import { useToast } from '../ui/Toast';
@@ -10,7 +9,7 @@ const loginUrl = () => window.location.origin;
 
 function shareText(l: ParentLogin, schoolName: string): string {
   return [
-    `Hello ${l.name}, your ${schoolName} parent portal account is ready.`,
+    `Hello ${l.name}, your ${schoolName} parent account is ready.`,
     `Website: ${loginUrl()}`,
     `Email: ${l.email}`,
     `Password: ${l.password}`,
@@ -52,69 +51,60 @@ export function ParentLoginsModal({ logins, onClose }: { logins: ParentLogin[] |
   });
 
   return (
-    <Modal
-      open
-      onClose={onClose}
-      size="lg"
-      title="Parent logins ready"
-      subtitle="Share these now. Temporary passwords are shown only on this screen, so copy or download them before closing."
-    >
+    <Modal open onClose={onClose} size="lg" title="Parents can now sign in" subtitle="Send these now. The passwords are not shown again.">
       <div className="space-y-4">
-        <p className="text-xs text-slate-600">
-          {created.length} new login{created.length === 1 ? '' : 's'} created
-          {linked.length > 0 && `, ${linked.length} linked to an existing parent account (their password is unchanged)`}
-          {failed.length > 0 && `, ${failed.length} failed`}.
-        </p>
-
         {created.length > 0 && (
-          <div className="max-h-72 space-y-2 overflow-auto">
+          <ul className="divide-y divide-slate-200">
             {created.map((l) => (
-              <div key={l.email} className="rounded-lg border border-slate-200 p-3 text-xs">
-                <p className="font-semibold text-slate-900">{l.name}</p>
-                <p className="mt-0.5 text-slate-600">
-                  {l.email} · <span className="font-mono font-semibold text-slate-900">{l.password}</span>
+              <li key={l.email} className="py-4 first:pt-0">
+                <p className="font-bold">{l.name}</p>
+                <p className="text-sm text-slate-600 [overflow-wrap:anywhere]">{[l.children.join(', '), l.email].filter(Boolean).join('. ')}</p>
+                <p className="text-sm">
+                  Password: <span className="font-mono font-bold">{l.password}</span>
                 </p>
-                <p className="text-slate-500">{l.children.join(', ')}</p>
-                <div className="mt-2 flex gap-2">
-                  <button type="button" onClick={() => copy(shareText(l, school.name))} className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-slate-200 px-2.5 font-medium text-slate-700">
-                    <Copy className="h-3.5 w-3.5" /> Copy message
-                  </button>
+                <div className="mt-3 flex flex-wrap gap-2">
                   {l.phone && (
-                    <a href={waLink(l, school.name)} target="_blank" rel="noreferrer" className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-green-600 px-2.5 font-medium text-white">
-                      <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
+                    <a href={waLink(l, school.name)} target="_blank" rel="noreferrer" className="btn-plain btn-small">
+                      <MessageCircle className="h-4 w-4" /> WhatsApp
                     </a>
                   )}
+                  <button type="button" onClick={() => copy(shareText(l, school.name))} className="btn-plain btn-small">
+                    <Copy className="h-4 w-4" /> Copy
+                  </button>
                 </div>
-              </div>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
-
+        {linked.length > 0 && (
+          <p className="rounded-xl bg-slate-100 p-4 text-sm text-slate-700">
+            {linked.map((l) => l.name).join(', ')} already had an account, so the child was added to it. The password is the same.
+          </p>
+        )}
         {failed.length > 0 && (
-          <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
-            <p className="font-semibold">Could not create these logins (the students were still saved):</p>
-            <ul className="mt-1 list-disc pl-4">
+          <div className="rounded-xl bg-red-50 p-4 text-sm text-red-800">
+            <p className="font-bold">These parents were not added. Their children were still saved.</p>
+            <ul className="mt-1 space-y-1">
               {failed.map((l) => (
-                <li key={l.email}>{l.email}: {l.error}</li>
+                <li key={l.email}>
+                  {l.email}: {l.error}
+                </li>
               ))}
             </ul>
-            <p className="mt-1">Fix the email, then add the parent from the Parents tab and link the child.</p>
+            <p className="mt-1">Check the email, then add the parent on the Parents page.</p>
           </div>
         )}
-
-        <div className="flex justify-end gap-2">
-          {created.length > 0 && (
-            <ExportButton
-              label="Logins"
-              title="Parent Portal Logins"
-              filename={`parent-logins-${new Date().toISOString().slice(0, 10)}`}
-              load={loginExport}
-            />
-          )}
-          <button type="button" onClick={onClose} className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white">
-            Done
-          </button>
-        </div>
+        {created.length > 0 && (
+          <ExportButton
+            label="Logins"
+            title="Parent logins"
+            filename={`parent-logins-${new Date().toISOString().slice(0, 10)}`}
+            load={loginExport}
+          />
+        )}
+        <button type="button" onClick={onClose} className="btn-main w-full">
+          Done
+        </button>
       </div>
     </Modal>
   );

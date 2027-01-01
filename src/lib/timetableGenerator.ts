@@ -96,19 +96,19 @@ function explainUnplaced(
 
     let cause: UnplacedCause = 'mixed';
     let suggestion =
-      'Remaining open periods are blocked by a mix of teacher clashes and daily teacher limits. Try another teacher or raise the daily teacher limit.';
+      'The teacher is busy or has enough lessons on every free day. Try another teacher, or allow more lessons a day.';
 
     if (freeClassSlots === 0) {
       cause = 'class_full';
       suggestion =
-        'All periods in this class week are full. Reduce periods on another subject or add more periods per day.';
+        'This class has no free time left. Take a lesson from another subject, or add more lessons a day.';
     } else if (teacherClashSlots > 0 && teacherMaxCapDays === 0) {
       cause = 'teacher_clash';
       suggestion =
-        'This teacher is already teaching another class during all remaining free periods. Assign another teacher or free a slot.';
+        'The teacher has another class at every free time. Choose another teacher.';
     } else if (teacherMaxCapDays > 0 && teacherClashSlots === 0) {
       cause = 'teacher_max_cap';
-      suggestion = `The teacher reached the daily limit (${rules.teacherMax} lessons/day) on days with open slots. Raise the daily teacher limit or assign a second teacher.`;
+      suggestion = `The teacher already has ${rules.teacherMax} lesson${rules.teacherMax === 1 ? "" : "s"} on every free day. Allow more a day, or choose another teacher.`;
     }
 
     details.push({

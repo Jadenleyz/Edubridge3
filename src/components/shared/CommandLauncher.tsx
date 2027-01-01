@@ -1,6 +1,7 @@
+import { createPortal } from 'react-dom';
+import { OPEN_SEARCH_EVENT } from '../../lib/openSearch';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowRight,
   Award,
   BookOpen,
   BookText,
@@ -55,45 +56,45 @@ interface SearchHit {
 
 const ROLE_JUMPS: Record<LauncherRole, QuickJump[]> = {
   admin: [
-    { key: 'j-overview', title: 'Overview & Analytics', detail: 'Daily KPIs, charts, and attention queue', tab: 'overview', keywords: 'home dashboard analytics kpi', icon: LayoutDashboard },
-    { key: 'j-admissions', title: 'Admission Queries', detail: 'Review new parent applications & approve accounts', tab: 'admissions', keywords: 'enrol enrollment apply intake', icon: UserPlus },
-    { key: 'j-timetable', title: 'Class Timetable Builder', detail: 'Weekly schedule grid, conflict check & CSV/PDF export', tab: 'timetable', keywords: 'schedule periods roster', icon: Clock },
-    { key: 'j-students', title: 'Students & Bulk CSV Import', detail: 'Student directory, profiles & template import', tab: 'students', keywords: 'pupils admission csv import', icon: GraduationCap },
-    { key: 'j-fees', title: 'Fees, Payments & Reminders', detail: 'Invoices, bulk reminders, CSV import & receipts', tab: 'fees', keywords: 'tuition billing invoices remind', icon: CreditCard },
-    { key: 'j-academics', title: 'Gradebook & Batch Report Packs', detail: 'Keyboard grade entry & class PDF report packs', tab: 'academics', keywords: 'scores exams report cards print', icon: Award },
-    { key: 'j-attendance', title: 'Daily Attendance', detail: 'Class attendance registers & submission tracking', tab: 'attendance', keywords: 'present absent late roll call', icon: CalendarCheck },
-    { key: 'j-approvals', title: 'Approvals & User Roles', detail: 'Approve pending accounts & staff permissions', tab: 'approvals', keywords: 'staff roles sub-admin pending', icon: ShieldCheck },
-    { key: 'j-classes', title: 'Classes & Arms', detail: 'Manage grade levels, arms & subjects', tab: 'classes', keywords: 'jss sss primary arms', icon: BookOpen },
-    { key: 'j-parents', title: 'Parent Directory', detail: 'Guardian contacts, linked children & logins', tab: 'parents', keywords: 'guardians family contacts', icon: UserCheck },
-    { key: 'j-teachers', title: 'Teachers Directory', detail: 'Teaching staff & class-subject assignments', tab: 'teachers', keywords: 'staff faculty', icon: Users },
-    { key: 'j-lessons', title: 'Lesson Plans Review', detail: 'Review, comment on & approve teacher lesson plans', tab: 'lessons', keywords: 'lesson plans curriculum approve review', icon: BookText },
-    { key: 'j-reports', title: 'Reports & Batch Print Packs', detail: 'Financial, attendance & batch academic exports', tab: 'reports', keywords: 'export pdf csv print pack', icon: FileSpreadsheet },
-    { key: 'j-comm', title: 'Communication & Announcements', detail: 'School-wide notices & direct messages', tab: 'communication', keywords: 'messages notices alerts', icon: MessageSquare },
-    { key: 'j-calendar', title: 'School Calendar', detail: 'Term dates, holidays & school events', tab: 'calendar', keywords: 'events holidays terms', icon: CalendarDays },
-    { key: 'j-website', title: 'School Website', detail: 'Change the pages, words and photos visitors see', tab: 'website', keywords: 'public site homepage gallery news admissions open close banner', icon: Globe },
-    { key: 'j-settings', title: 'School Theme & Settings', detail: 'Customize school colors, fonts, branding & bank details', tab: 'settings', keywords: 'theme colors brand logo setup', icon: Settings },
+    { key: 'j-overview', title: 'Today', detail: 'What needs doing, attendance and fees', tab: 'overview', keywords: 'home dashboard analytics kpi', icon: LayoutDashboard },
+    { key: 'j-admissions', title: 'Admissions', detail: 'Answer new applications', tab: 'admissions', keywords: 'enrol enrollment apply intake', icon: UserPlus },
+    { key: 'j-timetable', title: 'Timetable', detail: 'Build, check and print class timetables', tab: 'timetable', keywords: 'schedule periods roster', icon: Clock },
+    { key: 'j-students', title: 'Students', detail: 'Find, add or import students', tab: 'students', keywords: 'pupils admission csv import', icon: GraduationCap },
+    { key: 'j-fees', title: 'Fees', detail: 'Record payments, send reminders and see receipts', tab: 'fees', keywords: 'tuition billing invoices remind', icon: CreditCard },
+    { key: 'j-academics', title: 'Results', detail: 'Exams, scores and report cards', tab: 'academics', keywords: 'scores exams report cards print', icon: Award },
+    { key: 'j-attendance', title: 'Attendance', detail: 'See which classes are marked', tab: 'attendance', keywords: 'present absent late roll call', icon: CalendarCheck },
+    { key: 'j-approvals', title: 'Who can sign in', detail: 'Approve accounts and set staff roles', tab: 'approvals', keywords: 'staff roles sub-admin pending', icon: ShieldCheck },
+    { key: 'j-classes', title: 'Classes', detail: 'Classes, arms and subjects', tab: 'classes', keywords: 'jss sss primary arms', icon: BookOpen },
+    { key: 'j-parents', title: 'Parents', detail: 'Contacts, linked children and invites', tab: 'parents', keywords: 'guardians family contacts', icon: UserCheck },
+    { key: 'j-teachers', title: 'Teachers', detail: 'Staff, classes and subjects', tab: 'teachers', keywords: 'staff faculty', icon: Users },
+    { key: 'j-lessons', title: 'Lesson plans', detail: 'Read and approve lesson plans', tab: 'lessons', keywords: 'lesson plans curriculum approve review', icon: BookText },
+    { key: 'j-reports', title: 'Reports', detail: 'Print or download school records', tab: 'reports', keywords: 'export pdf csv print pack', icon: FileSpreadsheet },
+    { key: 'j-comm', title: 'Messages', detail: 'Write to people or post an announcement', tab: 'communication', keywords: 'messages notices alerts', icon: MessageSquare },
+    { key: 'j-calendar', title: 'Calendar', detail: 'Term dates, holidays and events', tab: 'calendar', keywords: 'events holidays terms', icon: CalendarDays },
+    { key: 'j-website', title: 'Website', detail: 'Change the pages, words and photos visitors see', tab: 'website', keywords: 'public site homepage gallery news admissions open close banner', icon: Globe },
+    { key: 'j-settings', title: 'Settings', detail: 'School details, colours, logo and bank account', tab: 'settings', keywords: 'theme colors brand logo setup', icon: Settings },
   ],
   teacher: [
-    { key: 't-overview', title: 'Teacher Overview', detail: 'Today summary, upcoming exams & notices', tab: 'overview', keywords: 'home dashboard', icon: LayoutDashboard },
-    { key: 't-timetable', title: 'Weekly Timetable', detail: 'Your teaching schedule across assigned classes', tab: 'timetable', keywords: 'schedule periods classes', icon: Clock },
-    { key: 't-attendance', title: 'Daily Attendance', detail: 'Mark present, late or absent for your class', tab: 'attendance', keywords: 'roll call present absent', icon: CalendarCheck },
-    { key: 't-academics', title: 'Keyboard Gradebook', detail: 'Enter CA1, CA2 & Exam scores rapidly', tab: 'academics', keywords: 'scores marks grades enter', icon: Award },
-    { key: 't-classes', title: 'My Assigned Classes', detail: 'View class rosters & export registers', tab: 'classes', keywords: 'students roster register', icon: BookOpen },
-    { key: 't-assignments', title: 'Homework', detail: 'Publish tasks & grade student submissions', tab: 'assignments', keywords: 'homework assignments tasks grade', icon: ClipboardList },
-    { key: 't-lessons', title: 'Lesson Plans', detail: 'Prepare, draft with AI & submit lesson plans', tab: 'lessons', keywords: 'curriculum lesson plans ai', icon: BookText },
-    { key: 't-comm', title: 'Communication', detail: 'Messages with school admin & parents', tab: 'communication', keywords: 'messages chat', icon: MessageSquare },
-    { key: 't-calendar', title: 'School Calendar', detail: 'Term events & exam dates', tab: 'calendar', keywords: 'events dates', icon: CalendarDays },
+    { key: 't-overview', title: 'Today', detail: 'Your classes and what needs doing', tab: 'overview', keywords: 'home dashboard', icon: LayoutDashboard },
+    { key: 't-timetable', title: 'Timetable', detail: 'Your lessons for the week', tab: 'timetable', keywords: 'schedule periods classes', icon: Clock },
+    { key: 't-attendance', title: 'Attendance', detail: 'Mark who is here', tab: 'attendance', keywords: 'roll call present absent', icon: CalendarCheck },
+    { key: 't-academics', title: 'Scores', detail: 'Enter test and exam scores', tab: 'academics', keywords: 'scores marks grades enter', icon: Award },
+    { key: 't-classes', title: 'My classes', detail: 'Students in each class you teach', tab: 'classes', keywords: 'students roster register', icon: BookOpen },
+    { key: 't-assignments', title: 'Homework', detail: 'Post homework and see who finished', tab: 'assignments', keywords: 'homework assignments tasks grade', icon: ClipboardList },
+    { key: 't-lessons', title: 'Lesson plans', detail: 'Write and send your lesson plans', tab: 'lessons', keywords: 'curriculum lesson plans ai', icon: BookText },
+    { key: 't-comm', title: 'Messages', detail: 'Write to the office or to parents', tab: 'communication', keywords: 'messages chat', icon: MessageSquare },
+    { key: 't-calendar', title: 'Calendar', detail: 'School events and exam dates', tab: 'calendar', keywords: 'events dates', icon: CalendarDays },
   ],
   parent: [
-    { key: 'p-overview', title: 'Family Overview', detail: 'Summary of attendance, grades & fee balances', tab: 'overview', keywords: 'home dashboard', icon: LayoutDashboard },
-    { key: 'p-timetable', title: 'Weekly Timetable', detail: 'View your child daily class schedule', tab: 'timetable', keywords: 'schedule subjects periods', icon: Clock },
-    { key: 'p-fees', title: 'School Fees & Receipts', detail: 'View balances, pay online & download receipts', tab: 'fees', keywords: 'tuition pay invoice receipt', icon: CreditCard },
-    { key: 'p-academics', title: 'Academics & Report Cards', detail: 'Scores, averages & downloadable PDF report cards', tab: 'academics', keywords: 'grades results report card pdf', icon: Award },
-    { key: 'p-attendance', title: 'Attendance History', detail: 'Check daily attendance rate & remarks', tab: 'attendance', keywords: 'present absent late', icon: CalendarCheck },
-    { key: 'p-assignments', title: 'Homework', detail: 'View tasks & submit homework responses', tab: 'assignments', keywords: 'homework assignments tasks due', icon: ClipboardList },
-    { key: 'p-children', title: 'My Children', detail: 'Switch child profiles & admission details', tab: 'children', keywords: 'kids profiles students', icon: Users },
-    { key: 'p-comm', title: 'Messages', detail: 'Announcements & messages with teachers', tab: 'communication', keywords: 'notices chat', icon: MessageSquare },
-    { key: 'p-calendar', title: 'School Calendar', detail: 'Term events & holidays', tab: 'calendar', keywords: 'events holidays', icon: CalendarDays },
+    { key: 'p-overview', title: 'Home', detail: 'How your child is doing today', tab: 'overview', keywords: 'home dashboard', icon: LayoutDashboard },
+    { key: 'p-timetable', title: 'Timetable', detail: 'Your child’s lessons', tab: 'timetable', keywords: 'schedule subjects periods', icon: Clock },
+    { key: 'p-fees', title: 'Fees', detail: 'What you owe, how to pay and receipts', tab: 'fees', keywords: 'tuition pay invoice receipt', icon: CreditCard },
+    { key: 'p-academics', title: 'Results', detail: 'Scores and report cards', tab: 'academics', keywords: 'grades results report card pdf', icon: Award },
+    { key: 'p-attendance', title: 'Attendance', detail: 'Days present, late or absent', tab: 'attendance', keywords: 'present absent late', icon: CalendarCheck },
+    { key: 'p-assignments', title: 'Homework', detail: 'See homework and confirm when done', tab: 'assignments', keywords: 'homework assignments tasks due', icon: ClipboardList },
+    { key: 'p-children', title: 'My children', detail: 'Your children’s details, or add a child', tab: 'children', keywords: 'kids profiles students', icon: Users },
+    { key: 'p-comm', title: 'Messages', detail: 'Write to the school', tab: 'communication', keywords: 'notices chat', icon: MessageSquare },
+    { key: 'p-calendar', title: 'Calendar', detail: 'Events and holidays', tab: 'calendar', keywords: 'events holidays', icon: CalendarDays },
   ],
 };
 
@@ -143,8 +144,13 @@ export function CommandLauncher({
         setOpen((v) => !v);
       }
     };
+    const onOpen = () => setOpen(true);
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    window.addEventListener(OPEN_SEARCH_EVENT, onOpen);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener(OPEN_SEARCH_EVENT, onOpen);
+    };
   }, []);
 
   useEffect(() => {
@@ -248,7 +254,7 @@ export function CommandLauncher({
             key: `s-${s.id}`,
             kind: 'student',
             title: `${s.first_name} ${s.last_name}`,
-            detail: `${s.admission_number}${s.status !== 'active' ? ` · ${s.status}` : ''}`,
+            detail: `${s.admission_number}${s.status !== 'active' ? `, ${s.status}` : ''}`,
             tab: 'students',
             query: s.admission_number,
             icon: GraduationCap,
@@ -259,7 +265,7 @@ export function CommandLauncher({
             key: `p-${p.id}`,
             kind: 'parent',
             title: p.full_name,
-            detail: [p.email, p.phone].filter(Boolean).join(' · '),
+            detail: [p.email, p.phone].filter(Boolean).join(', '),
             tab: 'parents',
             query: p.full_name,
             icon: UserCheck,
@@ -283,8 +289,8 @@ export function CommandLauncher({
             next.push({
               key: `a-${a.id}`,
               kind: 'admission',
-              title: `${a.parent_name} · ${a.reference_code}`,
-              detail: `Admission query · ${a.status.replace('_', ' ')}`,
+              title: a.parent_name,
+              detail: `Application ${a.reference_code}, ${a.status.replace('_', ' ')}`,
               tab: 'admissions',
               query: a.reference_code,
               icon: UserPlus,
@@ -344,8 +350,8 @@ export function CommandLauncher({
 
   const placeholder =
     role === 'admin'
-      ? 'Jump to a page or search students, parents, receipts, admissions...'
-      : 'Jump to timetable, attendance, grades, fees, or messages...';
+      ? 'Find a page, student, parent or receipt'
+      : 'Find a page';
 
   return (
     <>
@@ -355,22 +361,17 @@ export function CommandLauncher({
           returnFocusRef.current = e.currentTarget;
           setOpen(true);
         }}
-        className="flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-slate-500 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-800 sm:w-52 sm:justify-start"
-        aria-label={role === 'admin' ? 'Quick search and command launcher' : 'Quick jump launcher'}
-        title="Quick Jump & Search (Ctrl/Cmd + K)"
+        className="flex h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-xl hover:bg-white/10 lg:h-12 lg:w-auto lg:border-2 lg:border-brand lg:bg-white lg:px-4 lg:text-sm lg:font-bold lg:text-brand lg:hover:bg-slate-50"
+        aria-label="Search"
+        title="Search (Ctrl + K)"
       >
-        <Search className="h-[18px] w-[18px] shrink-0" />
-        <span className="hidden text-xs font-medium sm:inline">
-          {role === 'admin' ? 'Search or jump...' : 'Quick jump...'}
-        </span>
-        <kbd className="ml-auto hidden rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-semibold text-slate-400 md:inline">
-          Ctrl K
-        </kbd>
+        <Search className="h-[22px] w-[22px] shrink-0 lg:h-5 lg:w-5" />
+        <span className="hidden lg:inline">Search</span>
       </button>
 
-      {open && (
+      {open && createPortal(
         <div
-          className="no-print fixed inset-0 z-[60] flex items-start justify-center bg-slate-900/50 px-3 pt-[8vh] backdrop-blur-[1px]"
+          className="no-print fixed inset-0 z-[60] flex items-start justify-center bg-slate-900/50 lg:px-3 lg:pt-[6vh]"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) close();
           }}
@@ -378,11 +379,11 @@ export function CommandLauncher({
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Quick command launcher"
-            className="w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            aria-label="Search"
+            className="flex h-full w-full flex-col overflow-hidden bg-white lg:h-auto lg:max-w-xl lg:rounded-2xl"
           >
-            <div className="flex items-center gap-2 border-b border-slate-100 px-4">
-              <Search className="h-4 w-4 shrink-0 text-slate-400" />
+            <div className="flex shrink-0 items-center gap-3 border-b border-slate-200 pl-5 pr-2 pt-[env(safe-area-inset-top)]">
+              <Search className="h-5 w-5 shrink-0 text-slate-600" />
               <input
                 ref={inputRef}
                 value={query}
@@ -393,30 +394,30 @@ export function CommandLauncher({
                 onKeyDown={onInputKeyDown}
                 placeholder={placeholder}
                 aria-label={placeholder}
-                className="h-14 w-full bg-transparent text-sm text-slate-900 outline-none placeholder:text-slate-400"
+                className="h-16 w-full min-w-0 bg-transparent text-base outline-none placeholder:text-slate-500"
               />
               <button
                 type="button"
                 onClick={close}
-                aria-label="Close quick launcher"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Close search"
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-slate-700 hover:bg-slate-100"
               >
-                <X className="h-4 w-4" />
+                <X className="h-6 w-6" />
               </button>
             </div>
 
-            <div className="max-h-[60vh] overflow-y-auto p-2" aria-live="polite">
+            <div className="min-h-0 flex-1 overflow-y-auto p-2 lg:max-h-[60vh]" aria-live="polite">
               {q.length < 2 && (
-                <p className="px-3 pb-1.5 pt-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Quick Jumps{role === 'admin' ? ' · Type 2+ chars to search records' : ''}
+                <p className="px-3 pb-1.5 pt-2 font-bold">
+                  Pages
                 </p>
               )}
 
               {loading && combinedHits.length === 0 ? (
-                <p className="px-3 py-8 text-center text-xs text-slate-500">Searching school records...</p>
+                <p className="px-3 py-8 text-center text-slate-600">Searching...</p>
               ) : combinedHits.length === 0 ? (
-                <p className="px-3 py-8 text-center text-xs text-slate-500">
-                  No matches for &ldquo;{q}&rdquo;.
+                <p className="px-3 py-8 text-center text-slate-600">
+                  Nothing found for &ldquo;{q}&rdquo;.
                 </p>
               ) : (
                 combinedHits.map((h, i) => {
@@ -428,37 +429,35 @@ export function CommandLauncher({
                       type="button"
                       onMouseEnter={() => setActive(i)}
                       onClick={() => choose(h)}
-                      className={`flex min-h-[50px] w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition ${
+                      className={`flex min-h-[60px] w-full items-center gap-3.5 rounded-xl px-3 py-2 text-left ${
                         isActive ? 'bg-slate-100 text-slate-900' : 'hover:bg-slate-50'
                       }`}
                     >
                       <span
-                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
-                          isActive ? 'bg-brand text-white' : 'bg-slate-100 text-slate-600'
+                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+                          isActive ? 'bg-brand text-white' : 'bg-slate-100 text-brand'
                         }`}
                       >
-                        <Icon className="h-4 w-4" />
+                        <Icon className="h-5 w-5" />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-semibold text-slate-900">{h.title}</span>
-                        <span className="block truncate text-xs text-slate-500">{h.detail}</span>
+                        <span className="block truncate text-base font-bold">{h.title}</span>
+                        <span className="block truncate text-sm text-slate-600">{h.detail}</span>
                       </span>
-                      <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                        <span>{KIND_LABELS[h.kind]}</span>
-                        {isActive && <ArrowRight className="h-3 w-3 text-brand" />}
-                      </span>
+                      {h.kind !== 'jump' && <span className="shrink-0 text-sm text-slate-600">{KIND_LABELS[h.kind]}</span>}
                     </button>
                   );
                 })
               )}
             </div>
 
-            <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-4 py-2 text-[11px] text-slate-500">
-              <span>Arrow Up/Down to move · Enter to open</span>
+            <div className="hidden items-center justify-between border-t border-slate-200 lg:flex px-4 py-2 text-xs text-slate-500">
+              <span>Use the arrow keys to move and Enter to open</span>
               <span>Esc to close</span>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );

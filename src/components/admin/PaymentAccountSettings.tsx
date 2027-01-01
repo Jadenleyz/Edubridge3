@@ -1,8 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Copy, KeyRound, ShieldCheck } from 'lucide-react';
+import { Copy, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { isOnlinePaymentEnabled } from '../../lib/paymentConfig';
 import { requireSupabase } from '../../lib/supabase';
+import { StickyAction, useIsDesktop } from '../layout/Band';
+import { btnMain, btnPlain } from '../ui/buttons';
+import { PageHeader } from '../ui/Primitives';
+import { SwitchRow } from '../ui/Switch';
 import { useToast } from '../ui/Toast';
 
 interface Status {
@@ -12,9 +16,6 @@ interface Status {
   webhook_hash_set: boolean;
 }
 
-const inputCls =
-  'h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100';
-
 /**
  * Lets the school enable/disable online fee payments and connect its OWN Flutterwave account
  * so fees are paid straight to the school. When turned off, all online pay UI is hidden across the app.
@@ -22,6 +23,7 @@ const inputCls =
 export function PaymentAccountSettings() {
   const { activeSchool, settings, refreshWorkspace } = useAuth();
   const { notify } = useToast();
+  const desktop = useIsDesktop();
   const [status, setStatus] = useState<Status | null>(null);
   const [loading, setLoading] = useState(true);
   const [publicKey, setPublicKey] = useState('');
@@ -71,13 +73,13 @@ export function PaymentAccountSettings() {
       await refreshWorkspace();
       notify(
         'success',
-        next ? 'Online fee payments turned on' : 'Online fee payments turned off',
+        next ? 'Online payments are on' : 'Online payments are off',
         next
-          ? 'Connect your Flutterwave keys below so parents can pay online.'
-          : 'Online payment buttons are now hidden across the portal.'
+          ? 'Add your Flutterwave keys so parents can pay.'
+          : 'Parents will pay by bank transfer.'
       );
     } catch (err) {
-      notify('error', 'Could not update setting', err instanceof Error ? err.message : undefined);
+      notify('error', 'Not changed', err instanceof Error ? err.message : undefined);
     } finally {
       setToggling(false);
     }
@@ -109,10 +111,10 @@ export function PaymentAccountSettings() {
       }
       setSecretKey('');
       if (data?.webhook_hash) setRevealedHash(data.webhook_hash as string);
-      notify('success', 'Payment account saved', 'Fees will now be paid into your own Flutterwave account.');
+      notify('success', 'Saved', 'Fees paid online go to your own Flutterwave account.');
       await load();
     } catch (err) {
-      notify('error', 'Could not save payment account', err instanceof Error ? err.message : undefined);
+      notify('error', 'Not saved', err instanceof Error ? err.message : undefined);
     } finally {
       setSaving(false);
     }
@@ -123,179 +125,127 @@ export function PaymentAccountSettings() {
       await navigator.clipboard.writeText(text);
       notify('success', `${label} copied`);
     } catch {
-      notify('info', 'Copy failed', 'Select the text and copy it manually.');
+      notify('info', 'Could not copy', 'Press and hold the text to copy it.');
     }
   };
 
   const connected = Boolean(status?.secret_key_set && status?.flutterwave_public_key);
+  const canSave = Boolean(publicKey.trim() || secretKey.trim());
+
+  const saveButton = onlineEnabled ? (
+    <button type="button" disabled={saving || !canSave} onClick={() => void save(false)} className={btnMain}>
+      {saving ? 'Saving...' : 'Save keys'}
+    </button>
+  ) : null;
+
+  const copyLine = (value: string, label: string) => (
+    <div className="mt-2">
+      <code className="block break-all rounded-xl bg-slate-100 p-3 text-sm">{value}</code>
+      <button type="button" onClick={() => void copy(value, label)} className={`${btnPlain} btn-small mt-2`}>
+        <Copy className="h-4 w-4" />
+        Copy
+      </button>
+    </div>
+  );
 
   return (
-    <section className="mt-6 rounded-xl border border-slate-200 bg-white p-6" aria-labelledby="payment-account-title">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <h2 id="payment-account-title" className="text-base font-semibold text-slate-900">
-            Online Fee Payments (Flutterwave)
-          </h2>
-          <p className="mt-0.5 text-xs text-slate-600">
-            Optional. Turn this on if parents can pay school fees online using your Flutterwave account. When off, online pay buttons stay hidden everywhere in the app.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          role="switch"
-          aria-checked={onlineEnabled}
-          aria-label="Enable online fee payments"
+    <div className="max-w-3xl">
+      <PageHeader title="Online payments" actions={desktop ? saveButton : undefined} barActions={null} />
+      <div className="border-y border-slate-200">
+        <SwitchRow
+          label="Parents can pay fees in the app"
+          hint="By card, USSD or transfer, into your own Flutterwave account"
+          checked={onlineEnabled}
           disabled={toggling}
-          onClick={() => void toggleOnlinePayments()}
-          className={`inline-flex min-h-[40px] shrink-0 items-center gap-2.5 rounded-lg border px-3.5 text-xs font-semibold transition disabled:opacity-60 ${
-            onlineEnabled
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-              : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-          }`}
-        >
-          <span
-            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-              onlineEnabled ? 'bg-emerald-600' : 'bg-slate-300'
-            }`}
-          >
-            <span
-              className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
-                onlineEnabled ? 'translate-x-4.5' : 'translate-x-1'
-              }`}
-            />
-          </span>
-          <span>{toggling ? 'Updating...' : onlineEnabled ? 'Enabled' : 'Off'}</span>
-        </button>
+          onChange={() => void toggleOnlinePayments()}
+        />
       </div>
 
       {!onlineEnabled ? (
-        <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
-          Online payments are turned off. Parents only see your manual school bank transfer details (set above) and verified payment receipts.
-        </div>
+        <p className="mt-4 text-slate-600">This is off. Parents see your bank account and pay by transfer.</p>
       ) : (
-        <>
+        <div className="mt-5 space-y-6">
           {!loading && (
-            <p className="mt-3 text-xs font-medium text-slate-600">
-              Account status:{' '}
-              <span className={connected ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
-                {connected ? 'Flutterwave keys connected' : 'Keys not connected yet'}
-              </span>
+            <p className={`font-bold ${connected ? 'text-emerald-700' : 'text-amber-700'}`}>
+              {connected ? 'Your Flutterwave account is connected.' : 'Add your two Flutterwave keys to finish.'}
             </p>
           )}
 
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-5 sm:grid-cols-2">
             <label className="block">
-              <span className="mb-1 block text-xs font-semibold text-slate-700">Flutterwave public key</span>
+              <span className="label">Public key</span>
               <input
                 value={publicKey}
                 onChange={(e) => setPublicKey(e.target.value)}
                 placeholder="FLWPUBK-..."
                 autoComplete="off"
                 spellCheck={false}
-                className={`${inputCls} font-mono`}
+                data-no-voice
+                className="field mt-1.5"
               />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs font-semibold text-slate-700">
-                Flutterwave secret key{' '}
-                {status?.secret_key_set && (
-                  <span className="font-normal text-slate-500">(saved, ending {status.secret_key_last4})</span>
-                )}
-              </span>
+              <span className="label">Secret key</span>
               <input
                 type="password"
                 value={secretKey}
                 onChange={(e) => setSecretKey(e.target.value)}
-                placeholder={status?.secret_key_set ? 'Leave blank to keep the saved key' : 'FLWSECK-...'}
+                placeholder={status?.secret_key_set ? 'Leave empty to keep the saved key' : 'FLWSECK-...'}
                 autoComplete="new-password"
                 spellCheck={false}
-                className={`${inputCls} font-mono`}
+                className="field mt-1.5"
               />
+              {status?.secret_key_set && <span className="mt-1 block text-sm text-slate-600">The saved key ends in {status.secret_key_last4}.</span>}
             </label>
           </div>
 
-          <div className="mt-3 flex items-start gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-            <p>
-              Your secret key is encrypted on the server and can never be viewed again, not even by you or the platform owner. To change it, paste a new one.
-            </p>
-          </div>
-
-          <div className="mt-4 flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={saving || (!publicKey.trim() && !secretKey.trim())}
-              onClick={() => void save(false)}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
-            >
-              <KeyRound className="h-4 w-4" />
-              <span>{saving ? 'Saving...' : 'Save payment account'}</span>
-            </button>
-            {connected && (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void save(true)}
-                className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-              >
-                Generate a new webhook hash
-              </button>
-            )}
-          </div>
+          <p className="flex items-start gap-3 rounded-xl bg-slate-100 p-4 text-sm">
+            <ShieldCheck className="h-5 w-5 shrink-0 text-emerald-700" />
+            The secret key is locked away on our server. Nobody can see it again, not even you. To change it, paste a new one.
+          </p>
 
           {revealedHash && (
-            <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4" role="alert">
-              <p className="text-sm font-semibold text-amber-900">Copy this now. It is shown only once.</p>
-              <p className="mt-1 text-xs text-amber-800">
-                Paste it as the <strong>Secret hash</strong> in your Flutterwave dashboard (step 3 below).
-              </p>
-              <div className="mt-2 flex items-center gap-2">
-                <code className="min-w-0 flex-1 break-all rounded bg-white px-3 py-2 font-mono text-xs text-slate-900">
-                  {revealedHash}
-                </code>
-                <button
-                  type="button"
-                  onClick={() => void copy(revealedHash, 'Secret hash')}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-amber-300 bg-white text-amber-800"
-                  aria-label="Copy secret hash"
-                >
-                  <Copy className="h-4 w-4" />
-                </button>
-              </div>
+            <div className="rounded-xl bg-amber-50 p-4 text-amber-950" role="alert">
+              <p className="font-bold">Copy this now. It is shown only once.</p>
+              <p className="mt-0.5 text-sm">Paste it in Flutterwave as the Secret hash (step 3).</p>
+              {copyLine(revealedHash, 'Secret hash')}
             </div>
           )}
 
-          <ol className="mt-5 space-y-3 text-xs leading-relaxed text-slate-600">
-            <li>
-              <strong className="text-slate-800">1.</strong> In your Flutterwave dashboard, open{' '}
-              <em>Settings &rarr; API keys</em> and copy your public and secret keys into the boxes above.
-            </li>
-            <li>
-              <strong className="text-slate-800">2.</strong> Open <em>Settings &rarr; Webhooks</em> and set the webhook URL to:
-              <span className="mt-1 flex items-center gap-2">
-                <code className="min-w-0 flex-1 break-all rounded bg-slate-100 px-2 py-1.5 font-mono text-[11px] text-slate-800">
-                  {webhookUrl}
-                </code>
-                <button
-                  type="button"
-                  onClick={() => void copy(webhookUrl, 'Webhook URL')}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600"
-                  aria-label="Copy webhook URL"
-                >
-                  <Copy className="h-4 w-4" />
-                </button>
-              </span>
-            </li>
-            <li>
-              <strong className="text-slate-800">3.</strong> In the same place, set the <em>Secret hash</em> to the value shown after you save. Use <em>Generate a new webhook hash</em> any time to get a fresh one.
-            </li>
-            <li>
-              <strong className="text-slate-800">4.</strong> Set your settlement bank account in Flutterwave. Money is paid out to that account.
-            </li>
-          </ol>
-        </>
+          <section>
+            <h2 className="text-lg font-bold">How to connect</h2>
+            <ol className="mt-2 divide-y divide-slate-200 border-y border-slate-200 [&>li]:flex [&>li]:gap-3.5 [&>li]:py-4">
+              <li>
+                <span className="font-bold text-brand">1</span>
+                <p>In Flutterwave, open Settings, then API keys. Copy the public key and the secret key into the boxes above and save.</p>
+              </li>
+              <li>
+                <span className="font-bold text-brand">2</span>
+                <div className="min-w-0 flex-1">
+                  <p>In Flutterwave, open Settings, then Webhooks. Paste this as the webhook URL.</p>
+                  {copyLine(webhookUrl, 'Webhook URL')}
+                </div>
+              </li>
+              <li>
+                <span className="font-bold text-brand">3</span>
+                <div>
+                  <p>On the same page, paste the Secret hash you get here after you save.</p>
+                  {connected && (
+                    <button type="button" disabled={saving} onClick={() => void save(true)} className={`${btnPlain} btn-small mt-2`}>
+                      Make a new secret hash
+                    </button>
+                  )}
+                </div>
+              </li>
+              <li>
+                <span className="font-bold text-brand">4</span>
+                <p>In Flutterwave, add the bank account that should receive the money.</p>
+              </li>
+            </ol>
+          </section>
+          <StickyAction>{saveButton}</StickyAction>
+        </div>
       )}
-    </section>
+    </div>
   );
 }

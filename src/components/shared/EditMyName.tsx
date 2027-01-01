@@ -24,15 +24,15 @@ export function EditMyName() {
 
   if (name === null) {
     return (
-      <button type="button" onClick={() => setName(profile.full_name || '')} className="mb-2 min-h-[36px] text-xs font-semibold text-brand hover:underline">
+      <button type="button" onClick={() => setName(profile.full_name || '')} className="min-h-[44px] text-sm font-semibold text-brand underline underline-offset-4">
         Edit my name
       </button>
     );
   }
   return (
     <div className="mb-3 flex gap-2">
-      <input aria-label="Your name" value={name} onChange={(e) => setName(e.target.value)} className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2 text-sm" />
-      <button type="button" onClick={() => void save()} className="min-h-[38px] rounded-lg bg-brand px-3 text-xs font-semibold text-white">Save</button>
+      <input aria-label="Your name" value={name} onChange={(e) => setName(e.target.value)} className="field min-w-0 flex-1" />
+      <button type="button" onClick={() => void save()} className="btn-plain">Save</button>
     </div>
   );
 }

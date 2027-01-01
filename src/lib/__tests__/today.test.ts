@@ -66,6 +66,6 @@ describe('buildParentToday', () => {
       submissions: [{ student_id: 'obi', assignment_id: 'h1' }],
     });
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ childId: 'ada', label: 'Ada has 1 homework to finish', detail: 'Maths · Due tomorrow' });
+    expect(items[0]).toMatchObject({ childId: 'ada', label: 'Ada has 1 homework to finish', detail: 'Maths, due tomorrow' });
   });
 });

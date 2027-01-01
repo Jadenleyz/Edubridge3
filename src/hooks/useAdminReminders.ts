@@ -105,7 +105,10 @@ export function useAdminReminders({
           .select('id', { count: 'exact', head: true })
           .eq('school_id', schoolId)
           .eq('status', 'pending'),
-        sb.from('timetable_slots').select('class_id').eq('school_id', schoolId),
+        fetchAllRows<{ class_id: string }>(() => sb.from('timetable_slots').select('class_id').eq('school_id', schoolId).order('id')).then(
+          (data) => ({ data, error: null }),
+          (error: Error) => ({ data: null, error })
+        ),
         sb
           .from('class_result_submissions')
           .select('id', { count: 'exact', head: true })

@@ -1,23 +1,19 @@
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import {
-  BookOpen,
-  CalendarCheck,
-  ChevronDown,
-  ClipboardList,
-  CreditCard,
-  GraduationCap,
-  ShieldCheck,
-  Users,
-  Wallet,
-} from 'lucide-react';
+import { BookOpen, CalendarCheck, ClipboardList, CreditCard, GraduationCap, Printer, Send, UserPlus, Users, Wallet } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import type { SetupGuideData } from '../../hooks/useSetupGuideData';
 import { cacheKey, getCached, setCached } from '../../lib/cache';
 import { fetchAllRows } from '../../lib/fetchAll';
 import { formatNaira } from '../../lib/formatters';
 import { requireSupabase } from '../../lib/supabase';
-import { ActionMenu, ActionMenuItem, ErrorState, PageHeader, SkeletonCards, StatCard } from '../ui/Primitives';
+import { ErrorState, SkeletonCards, StatCard } from '../ui/Primitives';
+import { btnMain, btnPlain, textLink } from '../ui/buttons';
+import { HomeGreeting, Meter, PageBand, useIsDesktop } from '../layout/Band';
+import { greetingFor, todayLine } from '../../lib/greeting';
+import { localIsoDate } from '../../lib/today';
+import { isHere } from '../shared/AttendanceTools';
+import { setSearchHandoff } from '../../lib/searchHandoff';
 import type { AttentionItem } from '../../lib/attention';
 import { TodayList } from '../shared/TodayList';
 import { SetupChecklist } from './SetupChecklist';
@@ -42,12 +38,23 @@ function parseLocal(value: string): Date {
   return new Date(y, (m || 1) - 1, d || 1);
 }
 
+
+interface DayAttendance {
+  date: string;
+  pct: number;
+  away: number;
+}
+
 interface OverviewMetrics {
   totalStudents: number;
   totalTeachers: number;
   totalClasses: number;
   attendancePct: number;
+  today: { marked: number; here: number; absent: number; late: number };
+  week: DayAttendance[];
   outstandingFees: number;
+  feesDue: number;
+  feesPaid: number;
   collectedFees: number;
   pendingTasks: number;
   pendingApprovals: number;
@@ -76,7 +83,9 @@ export function AdminOverview({
   today: { reminders: AttentionItem[]; loaded: boolean; failed: boolean; refresh: () => Promise<void> };
   onOpenReminder: (item: AttentionItem) => void;
 }) {
-  const { activeSchool, settings, currentTerm } = useAuth();
+  const { activeSchool, settings, currentTerm, profile } = useAuth();
+  const termId = currentTerm?.id;
+  const desktop = useIsDesktop();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
@@ -132,7 +141,7 @@ export function AdminOverview({
           fetchAllRows(() =>
             sb
               .from('student_fees')
-              .select('amount_due, amount_paid, status')
+              .select('amount_due, amount_paid, status, term_id')
               .eq('school_id', schoolId)
               .order('id')
           ),
@@ -186,8 +195,29 @@ export function AdminOverview({
         const presentCount = attSource.filter((a) => a.status === 'present' || a.status === 'late').length;
         const attendancePct = attSource.length > 0 ? Math.round((presentCount / attSource.length) * 100) : 0;
 
-        const totalDue = fees.reduce((acc, f) => acc + Number(f.amount_due || 0), 0);
-        const totalPaidFromFees = fees.reduce((acc, f) => acc + Number(f.amount_paid || 0), 0);
+        const byDay = new Map<string, { marked: number; here: number }>();
+        attendance.forEach((a) => {
+          const day = byDay.get(a.attendance_date) || { marked: 0, here: 0 };
+          day.marked += 1;
+          if (isHere(a.status)) day.here += 1;
+          byDay.set(a.attendance_date, day);
+        });
+        const week = [...byDay.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .slice(-5)
+          .map(([date, d]) => ({ date, pct: Math.round((d.here / d.marked) * 100), away: d.marked - d.here }));
+        const todayCounts = {
+          marked: todayAtt.length,
+          here: todayAtt.filter((a) => isHere(a.status)).length,
+          absent: todayAtt.filter((a) => !isHere(a.status)).length,
+          late: todayAtt.filter((a) => a.status === 'late').length,
+        };
+
+        // The same figure as the Fees page: this term, or every term when this one has no fees yet.
+        const thisTerm = fees.filter((f) => f.term_id === termId && f.status !== 'waived');
+        const termFees = thisTerm.length ? thisTerm : fees.filter((f) => f.status !== 'waived');
+        const totalDue = termFees.reduce((acc, f) => acc + Number(f.amount_due || 0), 0);
+        const totalPaidFromFees = termFees.reduce((acc, f) => acc + Number(f.amount_paid || 0), 0);
         const outstandingFees = Math.max(0, totalDue - totalPaidFromFees);
         const collectedFees = payments.reduce((acc, p) => acc + Number(p.amount || 0), 0);
 
@@ -267,7 +297,11 @@ export function AdminOverview({
             totalTeachers: teachers.length,
             totalClasses: classes.length,
             attendancePct,
+            today: todayCounts,
+            week,
             outstandingFees,
+            feesDue: totalDue,
+            feesPaid: totalPaidFromFees,
             collectedFees,
             pendingTasks,
             pendingApprovals,
@@ -296,77 +330,101 @@ export function AdminOverview({
     return () => {
       cancelled = true;
     };
-  }, [activeSchool, retryCount, tick]);
+  }, [activeSchool, retryCount, termId, tick]);
 
   const symbol = settings?.currency_symbol || '₦';
   const brandColor = settings?.brand_primary || '#0F2547';
   const accentColor = settings?.brand_accent || '#C9A24B';
 
+  const openPayment = () => {
+    setSearchHandoff({ tab: 'fees', query: '', view: 'record' });
+    onNavigate('fees');
+  };
+  const openNewStudent = () => {
+    setSearchHandoff({ tab: 'students', query: '', view: 'add' });
+    onNavigate('students');
+  };
+  const quickActions = [
+    { label: 'Record a payment', icon: Wallet, onClick: openPayment },
+    { label: 'Add a student', icon: UserPlus, onClick: openNewStudent },
+    { label: 'Send a message', icon: Send, onClick: () => onNavigate('communication') },
+    { label: 'Print reports', icon: Printer, onClick: () => onNavigate('reports') },
+  ];
+
   return (
     <div className="min-w-0">
-      <PageHeader
-        title="School Overview"
-        subtitle={`${activeSchool?.name || ''} · ${currentTerm?.name || 'Current Term'}`}
+      <HomeGreeting
+        greeting={greetingFor(profile?.full_name)}
+        date={todayLine(currentTerm?.name)}
         actions={
-          <div className="flex items-center gap-2">
-            <ActionMenu
-              title="Quick actions"
-              align="right"
-              triggerClassName="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              label={
-                <>
-                  <span>Quick actions</span>
-                  <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
-                </>
-              }
-            >
-              {(close) => (
-                <>
-                  <ActionMenuItem
-                    icon={Wallet}
-                    onClick={() => {
-                      close();
-                      onNavigate('fees');
-                    }}
-                  >
-                    Record fee payment
-                  </ActionMenuItem>
-                  <ActionMenuItem
-                    icon={ClipboardList}
-                    onClick={() => {
-                      close();
-                      onNavigate('admissions');
-                    }}
-                  >
-                    Review admissions ({metrics?.pendingAdmissions ?? 0})
-                  </ActionMenuItem>
-                  <ActionMenuItem
-                    icon={ShieldCheck}
-                    onClick={() => {
-                      close();
-                      onNavigate('approvals');
-                    }}
-                  >
-                    Review user access ({metrics?.pendingApprovals ?? 0})
-                  </ActionMenuItem>
-                </>
-              )}
-            </ActionMenu>
-            <button type="button" onClick={() => onNavigate('students')} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover">Add Student</button>
-          </div>
+          <>
+            <button type="button" onClick={openNewStudent} className={btnPlain}>
+              <UserPlus className="h-5 w-5" />
+              Add a student
+            </button>
+            <button type="button" onClick={openPayment} className={setupGuideShown ? btnPlain : btnMain}>
+              <Wallet className="h-5 w-5" />
+              Record a payment
+            </button>
+          </>
         }
       />
+
+      {metrics && (
+        <div className="gap-4 lg:flex">
+          <PageBand className="lg:flex-1">
+            <AttendanceToday metrics={metrics} />
+          </PageBand>
+          {desktop && metrics.feesDue > 0 && (
+            <PageBand className="flex-1">
+              <p>
+                <span className="font-display text-[34px] font-bold leading-none tracking-tight">{formatNaira(metrics.feesPaid, symbol)}</span>{' '}
+                fees paid this term
+              </p>
+              <div className="my-3">
+                <Meter onBand label="Fees paid" value={metrics.feesPaid} max={metrics.feesDue} />
+              </div>
+              <p className="flex justify-between gap-3 text-sm text-white/80">
+                <span>{formatNaira(metrics.outstandingFees, symbol)} left to collect</span>
+                <span>{Math.round((metrics.feesPaid / metrics.feesDue) * 100)}% paid</span>
+              </p>
+            </PageBand>
+          )}
+        </div>
+      )}
 
       {setupGuideShown && (
         <SetupChecklist guide={guide} onNavigate={onNavigate} onOpenFullGuide={onOpenSetupGuide} />
       )}
-      <TodayList
-        items={today.reminders}
-        loading={!today.loaded && !today.failed}
-        failed={today.failed}
-        onRetry={() => void today.refresh()}
-        onSelect={onOpenReminder}
-      />
+      <div className="gap-10 lg:grid lg:grid-cols-2">
+        <TodayList
+          items={today.reminders}
+          loading={!today.loaded && !today.failed}
+          failed={today.failed}
+          onRetry={() => void today.refresh()}
+          onSelect={onOpenReminder}
+        />
+        {desktop && metrics && metrics.week.length > 0 && <WeekAttendance days={metrics.week} />}
+      </div>
+
+      {!desktop && (
+        <section className="mb-8">
+          <h2 className="mb-3 text-xl font-bold">Quick actions</h2>
+          <div className="grid grid-cols-2 gap-2.5">
+            {quickActions.map(({ label, icon: Icon, onClick }) => (
+              <button
+                key={label}
+                type="button"
+                onClick={onClick}
+                className="flex min-h-[96px] flex-col items-start justify-between gap-3 rounded-2xl bg-slate-100 p-4 text-left text-base font-bold leading-tight hover:bg-slate-200"
+              >
+                <Icon className="h-6 w-6 text-brand" />
+                {label}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
       {/* Once setup is done this suggests one routine task, so it only shows when nothing is waiting. */}
       {!setupGuideShown && today.loaded && today.reminders.length === 0 && (
         <SetupChecklist guide={guide} onNavigate={onNavigate} onOpenFullGuide={onOpenSetupGuide} />
@@ -378,97 +436,141 @@ export function AdminOverview({
         </div>
       )}
 
-      {/* Keep the four most useful school indicators visible; financial details are optional. */}
       {loading && !metrics ? (
         <SkeletonCards count={4} />
-      ) : (
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+      ) : metrics ? (
+        <details className="border-t border-slate-200 pt-2">
+          <summary className={`${textLink} cursor-pointer`}>School numbers and charts</summary>
+          <div className="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           <StatCard
-            label="Total Students"
+            label="Students"
             value={metrics?.totalStudents ?? 0}
-            meta="Active enrolled pupils"
             icon={GraduationCap}
             tone="blue"
             onClick={() => onNavigate('students')}
           />
           <StatCard
-            label="Total Teachers"
+            label="Teachers"
             value={metrics?.totalTeachers ?? 0}
-            meta="Active teaching staff"
             icon={Users}
             tone="slate"
             onClick={() => onNavigate('teachers')}
           />
           <StatCard
-            label="Total Classes"
+            label="Classes"
             value={metrics?.totalClasses ?? 0}
-            meta="Primary, JSS & SSS streams"
             icon={BookOpen}
             tone="blue"
             onClick={() => onNavigate('classes')}
           />
           <StatCard
-            label="Daily Attendance"
+            label="Attendance"
             value={`${metrics?.attendancePct ?? 0}%`}
-            meta="Present & late rate"
+            meta="Of students are here"
             icon={CalendarCheck}
             tone="emerald"
             onClick={() => onNavigate('attendance')}
           />
-          </div>
-          <details className="rounded-xl border border-slate-200 bg-white px-4 py-3">
-            <summary className="cursor-pointer text-sm font-semibold text-slate-700">View financial summary and more statistics</summary>
-            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <StatCard
-            label="Fees Collected"
+            label="Fees paid"
             value={formatNaira(metrics?.collectedFees ?? 0, symbol)}
-            meta="Verified receipts"
             icon={Wallet}
             tone="emerald"
             onClick={() => onNavigate('fees')}
           />
           <StatCard
-            label="Outstanding Fees"
+            label="Still to pay"
             value={formatNaira(metrics?.outstandingFees ?? 0, symbol)}
-            meta="Unpaid & partial balances"
             icon={CreditCard}
             tone="red"
             onClick={() => onNavigate('fees')}
           />
           <StatCard
-            label="Pending Tasks"
+            label="Not finished"
             value={metrics?.pendingTasks ?? 0}
-            meta="Unpublished exams & invoices"
+            meta="Results and fees"
             icon={ClipboardList}
             tone="amber"
             onClick={() => onNavigate('academics')}
           />
-            </div>
-          </details>
-        </div>
-      )}
-
-      {/* 5 Dashboard Charts (lazy-loaded to keep initial bundle lean) */}
-      {metrics && (
-        <details className="mt-5 rounded-xl border border-slate-200 bg-white p-4">
-          <summary className="cursor-pointer text-sm font-semibold text-slate-700">View school trends and charts</summary>
-        <Suspense
-          fallback={
-            <div className="mt-6">
-              <SkeletonCards count={4} />
-            </div>
-          }
-        >
+          </div>
+          <Suspense
+            fallback={
+              <div className="mt-6">
+                <SkeletonCards count={4} />
+              </div>
+            }
+          >
           <OverviewCharts
             data={metrics}
             symbol={symbol}
             brandColor={brandColor}
             accentColor={accentColor}
           />
-        </Suspense>
+          </Suspense>
         </details>
-      )}
+      ) : null}
     </div>
+  );
+}
+
+function AttendanceToday({ metrics }: { metrics: OverviewMetrics }) {
+  const { marked, here, absent, late } = metrics.today;
+  const notMarked = metrics.unmarkedClassesToday;
+  const classesLeft = `${notMarked} class${notMarked === 1 ? '' : 'es'} not marked`;
+  const weekend = [0, 6].includes(new Date().getDay());
+
+  if (marked === 0) {
+    return (
+      <p className="text-base">
+        {weekend ? 'No school today.' : notMarked > 0 ? `Attendance has not started. ${classesLeft}.` : 'No attendance today yet.'}
+      </p>
+    );
+  }
+  return (
+    <>
+      <p className="text-base">
+        <span className="font-display text-[26px] font-bold leading-none tracking-tight lg:text-[34px]">{here}</span> of {marked} students
+        marked are in school
+      </p>
+      <div className="my-3">
+        <Meter onBand label="Students in school" value={here} max={marked} />
+      </div>
+      <p className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-white/80">
+        <span>{absent} absent</span>
+        <span>{late} late</span>
+        <span className="lg:ml-auto">{notMarked > 0 ? classesLeft : 'All classes marked'}</span>
+      </p>
+    </>
+  );
+}
+
+function WeekAttendance({ days }: { days: DayAttendance[] }) {
+  const today = localIsoDate();
+  const lowest = days.length > 2 ? days.reduce((low, d) => (d.pct < low.pct ? d : low)) : null;
+  return (
+    <section className="mb-8">
+      <h2 className="mb-3 text-xl font-bold">Attendance, last 5 school days</h2>
+      <ul className="space-y-4">
+        {days.map((d) => {
+          const isToday = d.date === today;
+          return (
+            <li key={d.date} className={`flex items-center gap-4 text-sm ${isToday ? 'font-bold' : ''}`}>
+              <span className="w-16 shrink-0">
+                {isToday ? 'Today' : parseLocal(d.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' })}
+              </span>
+              <Meter tone={isToday ? 'accent' : 'brand'} label={`In school, ${d.date}`} value={d.pct} max={100} />
+              <span className="w-12 shrink-0 text-right font-bold">{d.pct}%</span>
+            </li>
+          );
+        })}
+      </ul>
+      {lowest && lowest.away > 0 && (
+        <p className="mt-4 text-sm text-slate-600">
+          {parseLocal(lowest.date).toLocaleDateString('en-GB', { weekday: 'long' })} was the lowest day. {lowest.away} student
+          {lowest.away === 1 ? ' was' : 's were'} away.
+        </p>
+      )}
+    </section>
   );
 }

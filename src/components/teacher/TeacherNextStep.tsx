@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
+import { btnPlain } from '../ui/buttons';
 import { requireSupabase } from '../../lib/supabase';
 
 /** Shows a teacher the single next thing to do in the first term. */
@@ -50,13 +51,13 @@ export function TeacherNextStep({
 
   if (!step) return null;
   return (
-    <section className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+    <section className="mb-5 flex items-center justify-between gap-3 rounded-2xl bg-slate-100 p-4">
       <div>
-        <p className="text-xs font-bold text-brand">Your next step</p>
-        <h2 className="text-base font-bold text-slate-900">{step.label}</h2>
-        <p className="text-xs text-slate-600">{step.detail}</p>
+        <p className="text-sm text-slate-600">Your next step</p>
+        <h2 className="text-lg font-bold text-slate-900">{step.label}</h2>
+        <p className="text-sm text-slate-600">{step.detail}</p>
       </div>
-      <button type="button" onClick={() => onNavigate(step.tab)} className="min-h-[44px] shrink-0 rounded-lg bg-brand px-4 text-sm font-semibold text-white">
+      <button type="button" onClick={() => onNavigate(step.tab)} className={`${btnPlain} shrink-0`}>
         Start
       </button>
     </section>

@@ -6,18 +6,18 @@ import {
   CalendarCheck,
   CalendarDays,
   Clock,
-  CreditCard,
   FileSpreadsheet,
   Globe,
   GraduationCap,
-  LayoutDashboard,
+  House,
   ListChecks,
-  MessageSquare,
+  MessageCircle,
   Settings,
   ShieldCheck,
   UserCheck,
   UserPlus,
   Users,
+  Wallet,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useAdminReminders } from '../../hooks/useAdminReminders';
@@ -84,33 +84,33 @@ const TimetableModule = lazy(() =>
 );
 
 const ADMIN_NAV: NavItem[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'Home' },
-  { id: 'admissions', label: 'Admissions', icon: UserPlus, group: 'People' },
+  { id: 'overview', label: 'Today', icon: House },
   { id: 'students', label: 'Students', icon: GraduationCap, group: 'People' },
   { id: 'teachers', label: 'Teachers', icon: Users, group: 'People' },
   { id: 'parents', label: 'Parents', icon: UserCheck, group: 'People' },
-  { id: 'approvals', label: 'User Access', icon: ShieldCheck, group: 'More' },
-  { id: 'classes', label: 'Classes', icon: BookOpen, group: 'Academics' },
-  { id: 'timetable', label: 'Timetable', icon: Clock, group: 'More' },
-  { id: 'attendance', label: 'Attendance', icon: CalendarCheck, group: 'Academics' },
-  { id: 'academics', label: 'Academics & Exams', icon: Award, group: 'Academics' },
-  { id: 'lessons', label: 'Lesson Plans', icon: BookText, group: 'Academics' },
-  { id: 'reports', label: 'Reports', icon: FileSpreadsheet, group: 'More' },
-  { id: 'fees', label: 'Fees & Payments', icon: CreditCard, group: 'Finance' },
-  { id: 'communication', label: 'Messages', icon: MessageSquare, group: 'More' },
-  { id: 'calendar', label: 'Calendar', icon: CalendarDays, group: 'More' },
-  { id: 'website', label: 'Website', icon: Globe, group: 'More' },
-  { id: 'settings', label: 'School Settings', icon: Settings, group: 'More' },
+  { id: 'admissions', label: 'Admissions', icon: UserPlus, group: 'People' },
+  { id: 'classes', label: 'Classes', icon: BookOpen, group: 'Learning' },
+  { id: 'attendance', label: 'Attendance', icon: CalendarCheck, group: 'Learning' },
+  { id: 'academics', label: 'Results', icon: Award, group: 'Learning' },
+  { id: 'timetable', label: 'Timetable', icon: Clock, group: 'Learning' },
+  { id: 'lessons', label: 'Lesson plans', icon: BookText, group: 'Learning' },
+  { id: 'calendar', label: 'Calendar', icon: CalendarDays, group: 'Learning' },
+  { id: 'fees', label: 'Fees', icon: Wallet, group: 'Money and messages' },
+  { id: 'communication', label: 'Messages', icon: MessageCircle, group: 'Money and messages' },
+  { id: 'reports', label: 'Reports', icon: FileSpreadsheet, group: 'Money and messages' },
+  { id: 'settings', label: 'Settings', icon: Settings, group: 'School' },
+  { id: 'website', label: 'Website', icon: Globe, group: 'School' },
+  { id: 'approvals', label: 'Who can sign in', icon: ShieldCheck, group: 'School' },
 ];
 
 const ADMIN_TAB_IDS = ADMIN_NAV.map((i) => i.id);
 
-// Quick-access tabs for phones; everything else is under "More".
+// Quick-access tabs for phones; everything else is under "Menu".
 const ADMIN_BOTTOM_TABS: NavItem[] = ADMIN_NAV.filter((i) =>
   ['overview', 'students', 'attendance', 'fees'].includes(i.id)
-).map((i) => (i.id === 'fees' ? { ...i, label: 'Fees' } : i));
+);
 
-/** The setup guide leaves the Overview page once it is finished or closed. */
+/** The setup guide leaves the Today page once it is finished or closed. */
 const NO_SETUP_GUIDE_HIDDEN_STEPS = ['setup-guide'];
 
 export function AdminDashboard() {
@@ -126,7 +126,7 @@ export function AdminDashboard() {
   const refreshReminders = reminders.refresh;
   const previousTabRef = useRef(activeTab);
   useEffect(() => {
-    // Coming back to Overview after doing a task: bring the list up to date.
+    // Coming back to Today after doing a task: bring the list up to date.
     if (activeTab === 'overview' && previousTabRef.current !== 'overview') void refreshReminders();
     previousTabRef.current = activeTab;
   }, [activeTab, refreshReminders]);
@@ -136,11 +136,14 @@ export function AdminDashboard() {
       // Land on the exact list, not just the page.
       if (item.key === 'child-links') setSearchHandoff({ tab: 'parents', query: '', view: 'requests' });
       if (item.key === 'payment-proofs') setSearchHandoff({ tab: 'fees', query: '', view: 'proofs' });
+      if (item.key === 'absent') setSearchHandoff({ tab: 'attendance', query: '', view: 'absent' });
       setActiveTab(item.tab);
     },
     [setActiveTab]
   );
 
+  // Search can point at the page that is already open, so each result starts that page afresh.
+  const [searchRun, setSearchRun] = useState(0);
   const [guideSheetOpen, setGuideSheetOpen] = useState(false);
 
   const setupGuideShown =
@@ -152,9 +155,9 @@ export function AdminDashboard() {
     const badge = total > 0 ? `${done}/${total}` : undefined;
     const setupItem: NavItem = {
       id: 'setup-guide',
-      label: 'Setup guide',
+      label: 'Set up your school',
       icon: ListChecks,
-      group: 'Home',
+      group: 'Getting started',
       badge,
       onClick: () => setGuideSheetOpen(true),
     };
@@ -164,16 +167,24 @@ export function AdminDashboard() {
 
   const roleLabel =
     activeMembership?.role === 'super_admin'
-      ? 'Head Administrator'
+      ? 'Head administrator'
       : activeMembership?.role === 'sub_admin'
-      ? 'Sub-Administrator'
-      : 'School Administrator';
+      ? 'Assistant administrator'
+      : 'School administrator';
 
   return (
     <AppShell
       navItems={navItems}
       mobileBottomTabs={ADMIN_BOTTOM_TABS}
-      headerExtra={<CommandLauncher role="admin" onNavigate={setActiveTab} />}
+      headerExtra={
+        <CommandLauncher
+          role="admin"
+          onNavigate={(tab) => {
+            setSearchRun((n) => n + 1);
+            setActiveTab(tab);
+          }}
+        />
+      }
       activeTab={activeTab}
       onSelectTab={setActiveTab}
       roleLabel={roleLabel}
@@ -189,7 +200,7 @@ export function AdminDashboard() {
         onSelectItem: openReminder,
       }}
     >
-      <Suspense fallback={<SkeletonRows rows={6} cols={4} />}>
+      <Suspense key={searchRun} fallback={<SkeletonRows rows={6} cols={4} />}>
         {activeTab === 'overview' && (
           <AdminOverview
             onNavigate={setActiveTab}
@@ -214,7 +225,14 @@ export function AdminDashboard() {
         {activeTab === 'approvals' && <UsersAndApprovalsModule />}
         {activeTab === 'classes' && <ClassManagement />}
         {activeTab === 'timetable' && <TimetableModule mode="admin" />}
-        {activeTab === 'attendance' && <AttendanceManagement />}
+        {activeTab === 'attendance' && (
+          <AttendanceManagement
+            onOpenStudent={(student) => {
+              setSearchHandoff({ tab: 'students', query: student.admission_number });
+              setActiveTab('students');
+            }}
+          />
+        )}
         {activeTab === 'fees' && <FeesPaymentsManagement />}
         {activeTab === 'academics' && <AcademicManagement onNavigate={setActiveTab} />}
         {activeTab === 'lessons' && <LessonPlansReview />}

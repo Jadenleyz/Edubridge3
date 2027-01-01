@@ -1,11 +1,16 @@
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, Link2, Plus, Search, UserCheck, Users, X } from 'lucide-react';
+import { Link2, MessageCircle, Phone, Plus, UserCheck, Users } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { takeSearchHandoff } from '../../lib/searchHandoff';
 import { requireSupabase } from '../../lib/supabase';
 import type { ParentRecord, SchoolClass, Student } from '../../types/database';
-import { EmptyState, Modal, PageHeader, SearchInput, SkeletonRows, StatusText } from '../ui/Primitives';
+import { normalizeWhatsAppPhone } from '../../lib/sharePdf';
+import { PageBand, StickyAction, SubPage, useIsDesktop } from '../layout/Band';
+import { Chips } from '../ui/Chips';
+import { Fold } from '../ui/Fold';
+import { List, ListRow } from '../ui/ListRow';
+import { Avatar, EmptyState, Modal, PageHeader, SearchInput, SkeletonRows } from '../ui/Primitives';
 import { useToast } from '../ui/Toast';
 import { ChildLinkRequestsPanel } from './ChildLinkRequestsPanel';
 import { ParentInvitesPanel } from './ParentInvitesPanel';
@@ -20,13 +25,11 @@ function UnlinkedStudentPicker({
   classById,
   selectedIds,
   onChangeSelected,
-  searchPlaceholder = 'Search by name, admission number, or class...',
 }: {
   students: Student[];
   classById: Map<string, SchoolClass>;
   selectedIds: string[];
   onChangeSelected: (next: string[]) => void;
-  searchPlaceholder?: string;
 }) {
   const [query, setQuery] = useState('');
   const [classFilter, setClassFilter] = useState<string>('all');
@@ -64,33 +67,19 @@ function UnlinkedStudentPicker({
   };
 
   if (students.length === 0) {
-    return (
-      <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-xs text-slate-600">
-        Every active student already has a guardian.
-      </p>
-    );
+    return <p className="rounded-xl bg-slate-100 p-4 text-sm text-slate-700">Every student already has a parent.</p>;
   }
 
   return (
-    <div className="space-y-2.5">
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={searchPlaceholder}
-            aria-label="Search unlinked students"
-            className="min-h-[44px] w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
-          />
-        </div>
+    <div>
+      <div className="flex flex-col gap-2.5 sm:flex-row">
+        <SearchInput value={query} onChange={setQuery} placeholder="Find a student" wide />
         {classOptions.length > 0 && (
           <select
             value={classFilter}
             onChange={(e) => setClassFilter(e.target.value)}
-            aria-label="Filter by class"
-            className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-800 sm:w-44"
+            aria-label="Show one class"
+            className="field sm:w-44"
           >
             <option value="all">All classes</option>
             {classOptions.map((c) => (
@@ -101,80 +90,35 @@ function UnlinkedStudentPicker({
           </select>
         )}
       </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
-        <span className="tabular-nums">
-          {matches.length} of {students.length} unlinked student{students.length === 1 ? '' : 's'}
-        </span>
-        {selectedIds.length > 0 && (
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-brand tabular-nums">
-              {selectedIds.length} selected
-            </span>
-            <button
-              type="button"
-              onClick={() => onChangeSelected([])}
-              className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-            >
-              <X className="h-3 w-3" />
-              <span>Clear</span>
-            </button>
-          </div>
-        )}
-      </div>
-
-      <div
-        role="listbox"
-        aria-multiselectable="true"
-        aria-label="Unlinked students"
-        className="max-h-64 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200 bg-white"
-      >
+      <p className="mt-3 text-sm text-slate-600">
+        {selectedIds.length > 0
+          ? `${selectedIds.length} chosen`
+          : `${matches.length} ${matches.length === 1 ? 'student has' : 'students have'} no parent yet`}
+      </p>
+      <div role="group" aria-label="Students with no parent" className="max-h-72 divide-y divide-slate-200 overflow-y-auto">
         {matches.length === 0 ? (
-          <p className="px-3 py-6 text-center text-xs text-slate-500">
-            No matching unlinked students found.
-          </p>
+          <p className="py-6 text-center text-slate-600">No student matches.</p>
         ) : (
-          matches.map((s) => {
-            const isSelected = selectedSet.has(s.id);
-            const clsLabel = s.current_class_id ? formatClassLabel(classById.get(s.current_class_id)) : 'No class';
-            return (
-              <button
-                key={s.id}
-                type="button"
-                role="option"
-                aria-selected={isSelected}
-                onClick={() => toggleStudent(s.id)}
-                className={`flex min-h-[48px] w-full items-center gap-3 px-3 py-2 text-left transition ${
-                  isSelected ? 'bg-blue-50/90 text-slate-900' : 'hover:bg-slate-50'
-                }`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border transition ${
-                    isSelected
-                      ? 'border-brand bg-brand text-white'
-                      : 'border-slate-300 bg-white'
-                  }`}
-                >
-                  {isSelected && <Check className="h-3.5 w-3.5" />}
+          matches.map((s) => (
+            <label key={s.id} className="flex min-h-[60px] cursor-pointer items-center gap-3.5 py-2.5">
+              <input
+                type="checkbox"
+                checked={selectedSet.has(s.id)}
+                onChange={() => toggleStudent(s.id)}
+                className="h-5 w-5 shrink-0 accent-[var(--brand)]"
+              />
+              <span className="min-w-0">
+                <span className="block font-bold">
+                  {s.first_name} {s.last_name}
                 </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-slate-900">
-                    {s.first_name} {s.last_name}
-                  </p>
-                  <p className="truncate text-[11px] text-slate-500">
-                    {clsLabel}
-                    {s.admission_number ? (
-                      <>
-                        {' · '}
-                        <span className="font-mono">{s.admission_number}</span>
-                      </>
-                    ) : null}
-                  </p>
-                </div>
-              </button>
-            );
-          })
+                <span className="block text-sm text-slate-600">
+                  {[s.current_class_id ? formatClassLabel(classById.get(s.current_class_id)) : 'No class', s.admission_number]
+                    .filter(Boolean)
+                    .join(', ')}
+                </span>
+              </span>
+            </label>
+          ))
         )}
       </div>
     </div>
@@ -197,6 +141,8 @@ export function ParentDirectoryModule() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState(handoff?.query ?? '');
 
+  const desktop = useIsDesktop();
+  const [openId, setOpenId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [linkParent, setLinkParent] = useState<ParentRecord | null>(null);
   const [saving, setSaving] = useState(false);
@@ -252,7 +198,7 @@ export function ParentDirectoryModule() {
         setPendingRequestsCount(reqRes.count ?? 0);
       }
     } catch (err) {
-      notify('error', 'Failed to load parents', err instanceof Error ? err.message : undefined);
+      notify('error', 'Parents did not load', err instanceof Error ? err.message : undefined);
     } finally {
       setLoading(false);
     }
@@ -288,9 +234,9 @@ export function ParentDirectoryModule() {
         },
       });
       if (error || data?.error) {
-        throw new Error(data?.error || error?.message || 'Provisioning failed');
+        throw new Error(data?.error || error?.message || 'The parent was not added');
       }
-      notify('success', 'Parent account provisioned', `${fullName} linked and ready to sign in.`);
+      notify('success', 'Parent added', `${fullName} can now sign in.`);
       setCreateOpen(false);
       setFullName('');
       setEmail('');
@@ -301,8 +247,8 @@ export function ParentDirectoryModule() {
     } catch (err) {
       notify(
         'error',
-        'Parent provisioning failed',
-        err instanceof Error ? `${err.message}. Check provision-school-user Edge Function.` : undefined
+        'The parent was not added',
+        err instanceof Error ? err.message : undefined
       );
     } finally {
       setSaving(false);
@@ -328,14 +274,14 @@ export function ParentDirectoryModule() {
       if (error) throw error;
       notify(
         'success',
-        linkStudentIds.length === 1 ? 'Child linked to parent' : `${linkStudentIds.length} children linked to parent`,
-        'Guardian access granted via RLS.'
+        linkStudentIds.length === 1 ? 'Child added' : `${linkStudentIds.length} children added`,
+        `${linkParent.full_name} can see them now.`
       );
       setLinkParent(null);
       setLinkStudentIds([]);
       await loadData();
     } catch (err) {
-      notify('error', 'Linking failed', err instanceof Error ? err.message : undefined);
+      notify('error', 'The child was not added', err instanceof Error ? err.message : undefined);
     } finally {
       setSaving(false);
     }
@@ -356,165 +302,212 @@ export function ParentDirectoryModule() {
     );
   });
 
+  const closeParent = useCallback(() => setOpenId(null), []);
+  const startLinking = (p: ParentRecord) => {
+    setLinkStudentIds([]);
+    setLinkParent(p);
+  };
+
+  const linkDialog = (
+    <Modal
+      open={Boolean(linkParent)}
+      onClose={() => {
+        setLinkParent(null);
+        setLinkStudentIds([]);
+      }}
+      title="Add a child"
+      subtitle={linkParent ? `For ${linkParent.full_name}` : undefined}
+      size="lg"
+    >
+      <form onSubmit={handleLinkChildren} className="space-y-4">
+        <UnlinkedStudentPicker
+          students={unlinkedStudents}
+          classById={classById}
+          selectedIds={linkStudentIds}
+          onChangeSelected={setLinkStudentIds}
+        />
+        <button type="submit" disabled={saving || linkStudentIds.length === 0} className="btn-main w-full">
+          {saving ? 'Adding' : linkStudentIds.length > 1 ? `Add ${linkStudentIds.length} children` : 'Add child'}
+        </button>
+      </form>
+    </Modal>
+  );
+
+  const shown = openId ? parents.find((p) => p.id === openId) : undefined;
+  if (shown) {
+    return (
+      <SubPage key={shown.id} id={`parent:${shown.id}`} onClose={closeParent}>
+        <PageHeader
+          title={shown.full_name}
+          subtitle={shown.is_active ? 'Parent' : 'Account is off'}
+          barActions={null}
+          actions={
+            <button type="button" onClick={() => startLinking(shown)} className="btn-main">
+              <Plus className="h-5 w-5" />
+              Add a child
+            </button>
+          }
+        />
+        <div className="grid grid-cols-2 gap-2.5 lg:max-w-md">
+          {shown.phone ? (
+            <>
+              <a href={`tel:${shown.phone}`} className="btn-plain">
+                <Phone className="h-5 w-5" />
+                Call
+              </a>
+              <a
+                href={`https://wa.me/${normalizeWhatsAppPhone(shown.phone) || ''}`}
+                target="_blank"
+                rel="noreferrer"
+                className="btn-plain"
+              >
+                <MessageCircle className="h-5 w-5" />
+                WhatsApp
+              </a>
+            </>
+          ) : (
+            <p className="col-span-2 rounded-xl bg-slate-100 p-4 text-slate-700">No phone number.</p>
+          )}
+        </div>
+
+        <h2 className="mt-8 text-xl font-bold">Children</h2>
+        {shown.children.length === 0 ? (
+          <p className="mt-3 rounded-xl bg-amber-50 p-4 text-amber-950">
+            No child added yet. This parent sees nothing until you add one.
+          </p>
+        ) : (
+          <List columns>
+            {shown.children.map((c) => (
+              <ListRow
+                key={c.id}
+                lead={<Avatar name={`${c.first_name} ${c.last_name}`} src={c.photo_url} />}
+                title={`${c.first_name} ${c.last_name}`}
+                detail={`${formatClassLabel(c.current_class_id ? classById.get(c.current_class_id) : null)}, ${c.admission_number}`}
+              />
+            ))}
+          </List>
+        )}
+
+        <h2 className="mt-8 text-xl font-bold">Details</h2>
+        <dl className="mt-1 divide-y divide-slate-200">
+          {[
+            ['Email', shown.email],
+            ['Phone', shown.phone],
+            ['Work', shown.occupation],
+          ]
+            .filter(([, value]) => value)
+            .map(([label, value]) => (
+              <div key={label} className="flex items-baseline justify-between gap-4 py-3">
+                <dt className="shrink-0 text-slate-600">{label}</dt>
+                <dd className="min-w-0 text-right font-bold [overflow-wrap:anywhere]">{value}</dd>
+              </div>
+            ))}
+        </dl>
+        <StickyAction>
+          <button type="button" onClick={() => startLinking(shown)} className="btn-main">
+            <Plus className="h-5 w-5" />
+            Add a child
+          </button>
+        </StickyAction>
+        {linkDialog}
+      </SubPage>
+    );
+  }
+
+  const tabs = [
+    { id: 'parents' as const, label: 'Parents' },
+    { id: 'invites' as const, label: 'Invite links' },
+    { id: 'requests' as const, label: pendingRequestsCount > 0 ? `Waiting (${pendingRequestsCount})` : 'Waiting' },
+  ];
+  const addButton = (
+    <button
+      type="button"
+      onClick={() => {
+        setSelectedStudentIds([]);
+        setCreateOpen(true);
+      }}
+      className="btn-main"
+    >
+      <Plus className="h-5 w-5" />
+      <span>Add a parent</span>
+    </button>
+  );
+
   return (
     <div>
-      <PageHeader
-        title="Parents & Guardians"
-        subtitle="Add parents, share invitation links, review child link requests, and connect families to students."
-        actions={
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedStudentIds([]);
-              setCreateOpen(true);
-            }}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white hover:bg-blue-700"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Add Parent</span>
-          </button>
-        }
-      />
-
-      <div className="mb-4 flex gap-1 overflow-x-auto rounded-lg bg-slate-200/70 p-1">
-        {[
-          { id: 'parents', label: `Parents (${parents.length})` },
-          { id: 'invites', label: 'Invite links' },
-          {
-            id: 'requests',
-            label: pendingRequestsCount > 0 ? `Child requests (${pendingRequestsCount})` : 'Child requests',
-          },
-        ].map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id as 'parents' | 'invites' | 'requests')}
-            className={`min-h-[40px] flex-1 whitespace-nowrap rounded-md px-3 text-xs font-semibold sm:flex-initial ${
-              tab === t.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <PageHeader title="Parents" actions={tab === 'parents' ? addButton : undefined} barActions={null} />
+      {desktop ? (
+        <div className="mb-5">
+          <Chips label="Show" value={tab} options={tabs} onChange={setTab} />
+        </div>
+      ) : (
+        <PageBand>
+          <Chips label="Show" value={tab} options={tabs} onChange={setTab} onBand />
+        </PageBand>
+      )}
 
       {tab === 'invites' ? (
         <ParentInvitesPanel />
       ) : tab === 'requests' ? (
-        <ChildLinkRequestsPanel
-          onCountChange={setPendingRequestsCount}
-          onApproved={() => {
-            void loadData();
-          }}
+        <ChildLinkRequestsPanel onCountChange={setPendingRequestsCount} onApproved={() => void loadData()} />
+      ) : loading ? (
+        <SkeletonRows rows={5} cols={4} />
+      ) : parents.length === 0 ? (
+        <EmptyState
+          icon={Users}
+          title="No parents yet"
+          description="Send one invite link to your parents’ WhatsApp group, or add parents one by one."
+          action={
+            <button type="button" onClick={() => setTab('invites')} className="btn-plain">
+              <Link2 className="h-5 w-5" />
+              Make an invite link
+            </button>
+          }
         />
       ) : (
         <>
-          <div className="mb-4 rounded-xl border border-slate-200 bg-white p-4">
-            <SearchInput value={search} onChange={setSearch} placeholder="Search parent name, email, phone..." />
+          <div className="mb-3">
+            <SearchInput value={search} onChange={setSearch} placeholder="Find a parent" />
           </div>
-
-          {loading ? (
-            <SkeletonRows rows={5} cols={4} />
-          ) : filtered.length === 0 ? (
-            <EmptyState
-              icon={Users}
-              title="No parent accounts yet"
-              description="Create parent accounts and link them to their children so guardians can view grades and pay fees."
-              action={
-                <button
-                  type="button"
-                  onClick={() => setCreateOpen(true)}
-                  className="min-h-[42px] rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white"
-                >
-                  Add Parent Account
-                </button>
-              }
-            />
+          {filtered.length === 0 ? (
+            <p className="py-8 text-center text-slate-600">No parent matches.</p>
           ) : (
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <tr>
-                      <th className="px-4 py-3">Parent / Guardian</th>
-                      <th className="px-4 py-3">Contact</th>
-                      <th className="px-4 py-3">Linked Children</th>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filtered.map((p) => (
-                      <tr key={p.id}>
-                        <td className="px-4 py-3">
-                          <p className="font-medium text-slate-900">{p.full_name}</p>
-                          <p className="text-xs text-slate-500">{p.occupation || 'Parent / Guardian'}</p>
-                        </td>
-                        <td className="px-4 py-3 text-xs text-slate-600">
-                          <p>{p.email}</p>
-                          <p className="font-mono text-slate-500">{p.phone || '—'}</p>
-                        </td>
-                        <td className="px-4 py-3 text-xs text-slate-700">
-                          {p.children.length === 0 ? (
-                            <span className="text-slate-400">No children linked</span>
-                          ) : (
-                            p.children.map((c) => `${c.first_name} ${c.last_name}`).join(' · ')
-                          )}
-                        </td>
-                        <td className="px-4 py-3">
-                          <StatusText tone={p.is_active ? 'success' : 'neutral'} label={p.is_active ? 'Active' : 'Inactive'} />
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setLinkStudentIds([]);
-                              setLinkParent(p);
-                            }}
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                          >
-                            <Link2 className="h-3.5 w-3.5" />
-                            <span>Link Child</span>
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <List columns>
+              {filtered.map((p) => (
+                <ListRow
+                  key={p.id}
+                  lead={<Avatar name={p.full_name} />}
+                  title={p.full_name}
+                  detail={p.children.map((c) => `${c.first_name} ${c.last_name}`).join(', ') || p.phone || p.email}
+                  side={!p.is_active ? 'Off' : p.children.length === 0 ? 'No child' : undefined}
+                  sideTone={!p.is_active ? 'bad' : 'warn'}
+                  onClick={() => setOpenId(p.id)}
+                />
+              ))}
+            </List>
           )}
         </>
       )}
+      {tab === 'parents' && <StickyAction>{addButton}</StickyAction>}
 
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Provision Parent Account" size="lg">
-        <form onSubmit={handleProvisionParent} className="space-y-3.5">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Add a parent" size="lg">
+        <form onSubmit={handleProvisionParent} className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="block text-xs font-medium text-slate-700">Full Name</label>
-              <input type="text" required value={fullName} onChange={(e) => setFullName(e.target.value)} className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm" />
+              <label className="label" htmlFor="parent-name">Full name</label>
+              <input id="parent-name" type="text" required value={fullName} onChange={(e) => setFullName(e.target.value)} className="field mt-1.5 w-full" />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700">Phone</label>
-              <input type="tel" required value={phone} onChange={(e) => setPhone(e.target.value)} className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Email</label>
-              <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Occupation</label>
-              <input type="text" value={occupation} onChange={(e) => setOccupation(e.target.value)} className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm" />
+              <label className="label" htmlFor="parent-phone">Phone</label>
+              <input id="parent-phone" type="tel" required value={phone} onChange={(e) => setPhone(e.target.value)} className="field mt-1.5 w-full" />
             </div>
           </div>
-
           <div>
-            <label className="block text-xs font-medium text-slate-700">Temporary Password (optional)</label>
-            <input type="password" minLength={8} value={tempPassword} onChange={(e) => setTempPassword(e.target.value)} placeholder="Leave blank to email invitation link" className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm" />
+            <label className="label" htmlFor="parent-email">Email</label>
+            <input id="parent-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="field mt-1.5 w-full" />
           </div>
-
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-700">Link Children (optional)</label>
+            <p className="label mb-1.5">Their children</p>
             <UnlinkedStudentPicker
               students={unlinkedStudents}
               classById={classById}
@@ -522,58 +515,24 @@ export function ParentDirectoryModule() {
               onChangeSelected={setSelectedStudentIds}
             />
           </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setCreateOpen(false)} className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium">Cancel</button>
-            <button type="submit" disabled={saving} className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white">
-              <UserCheck className="h-4 w-4" />
-              <span>{saving ? 'Provisioning...' : 'Provision Parent'}</span>
-            </button>
-          </div>
+          <Fold title="More details" detail="You can leave these empty">
+            <div>
+              <label className="label" htmlFor="parent-work">Work</label>
+              <input id="parent-work" type="text" value={occupation} onChange={(e) => setOccupation(e.target.value)} className="field mt-1.5 w-full" />
+            </div>
+            <div>
+              <label className="label" htmlFor="parent-password">First password (8 letters or more)</label>
+              <input id="parent-password" type="password" autoComplete="new-password" minLength={8} value={tempPassword} onChange={(e) => setTempPassword(e.target.value)} className="field mt-1.5 w-full" />
+              <p className="mt-1.5 text-sm text-slate-600">Leave it empty and we email them a link to choose their own.</p>
+            </div>
+          </Fold>
+          <button type="submit" disabled={saving} className="btn-main w-full">
+            <UserCheck className="h-5 w-5" />
+            <span>{saving ? 'Adding' : 'Add parent'}</span>
+          </button>
         </form>
       </Modal>
-
-      <Modal
-        open={Boolean(linkParent)}
-        onClose={() => {
-          setLinkParent(null);
-          setLinkStudentIds([]);
-        }}
-        title={`Link Student to ${linkParent?.full_name || ''}`}
-        size="lg"
-      >
-        <form onSubmit={handleLinkChildren} className="space-y-4">
-          <UnlinkedStudentPicker
-            students={unlinkedStudents}
-            classById={classById}
-            selectedIds={linkStudentIds}
-            onChangeSelected={setLinkStudentIds}
-          />
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setLinkParent(null);
-                setLinkStudentIds([]);
-              }}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving || unlinkedStudents.length === 0 || linkStudentIds.length === 0}
-              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white disabled:opacity-50"
-            >
-              {saving
-                ? 'Linking...'
-                : linkStudentIds.length > 1
-                ? `Link ${linkStudentIds.length} Students`
-                : 'Link Student'}
-            </button>
-          </div>
-        </form>
-      </Modal>
+      {linkDialog}
     </div>
   );
 }

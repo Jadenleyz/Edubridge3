@@ -5,6 +5,7 @@ import {
   Copy,
   Download,
   MessageCircle,
+  Phone,
   Plus,
   Power,
   UserCheck,
@@ -17,13 +18,16 @@ import { requireSupabase } from '../../lib/supabase';
 import type { SchoolClass, Subject, Teacher, TeacherAssignment } from '../../types/database';
 import {
   Avatar,
+  ConfirmDialog,
   EmptyState,
   Modal,
   PageHeader,
   SearchInput,
   SkeletonRows,
-  StatusText,
 } from '../ui/Primitives';
+import { PageBand, StickyAction, SubPage } from '../layout/Band';
+import { Fold } from '../ui/Fold';
+import { List, ListRow } from '../ui/ListRow';
 import { useToast } from '../ui/Toast';
 
 export function TeacherManagement() {
@@ -55,8 +59,8 @@ export function TeacherManagement() {
   | null>(null);
   const [assignTeacher, setAssignTeacher] = useState<Teacher | null>(null);
   const [saving, setSaving] = useState(false);
-  const [showOptionalDetails, setShowOptionalDetails] = useState(false);
-  const [showAssignmentOptions, setShowAssignmentOptions] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [turnOff, setTurnOff] = useState<Teacher | null>(null);
 
   // Create form
   const [fullName, setFullName] = useState('');
@@ -91,7 +95,7 @@ export function TeacherManagement() {
       setSubjects((sRes.data as Subject[]) || []);
       setAssignments((aRes.data as TeacherAssignment[]) || []);
     } catch (err) {
-      notify('error', 'Failed to load teachers', err instanceof Error ? err.message : undefined);
+      notify('error', 'Teachers did not load', err instanceof Error ? err.message : undefined);
     } finally {
       setLoading(false);
     }
@@ -146,9 +150,8 @@ export function TeacherManagement() {
       if (error || data?.error) {
         throw new Error(data?.error || error?.message || 'Edge Function provision-school-user failed');
       }
-      notify('success', 'Teacher account ready', `${fullName} can now sign in to the Teacher Portal.`);
+      notify('success', 'Teacher added', `${fullName} can now sign in.`);
       setCreateOpen(false);
-      setShowOptionalDetails(false);
       setFullName('');
       setEmail('');
       setPhone('');
@@ -160,7 +163,7 @@ export function TeacherManagement() {
         'error',
         'Could not add teacher',
         err instanceof Error
-          ? `${err.message}. Ensure the provision-school-user Edge Function is deployed.`
+          ? err.message
           : undefined
       );
     } finally {
@@ -182,9 +185,9 @@ export function TeacherManagement() {
       const linePhone = parts.find((p) => /^\+?[\d\s()-]{7,}$/.test(p)) || '';
       const name = parts.find((p) => !p.includes('@') && p !== linePhone) || '';
       const issues: string[] = [];
-      if (!name) issues.push('Missing name');
-      if (!emailRe.test(lineEmail)) issues.push('Invalid email');
-      else if (seen.has(lineEmail)) issues.push('Duplicate email');
+      if (!name) issues.push('No name');
+      if (!emailRe.test(lineEmail)) issues.push('Check the email');
+      else if (seen.has(lineEmail)) issues.push('Email used twice');
       if (lineEmail) seen.add(lineEmail);
       return { index: idx, name, email: lineEmail, phone: linePhone, valid: issues.length === 0, issues };
     });
@@ -261,7 +264,7 @@ export function TeacherManagement() {
 
   const teacherShareText = (r: { name: string; email: string; password: string }) =>
     [
-      `Hello ${r.name}, your ${activeSchool?.name || 'school'} teacher portal account is ready.`,
+      `Hello ${r.name}, your ${activeSchool?.name || 'school'} teacher account is ready.`,
       `Website: ${window.location.origin}`,
       `Email: ${r.email}`,
       r.password ? `Temporary password: ${r.password}` : 'Sign in with your existing password.',
@@ -280,7 +283,7 @@ export function TeacherManagement() {
     const sb = requireSupabase();
     const { error } = await sb.from('teachers').update({ is_active: nextState }).eq('id', teacher.id);
     if (error) {
-      notify('error', 'Update failed', error.message);
+      notify('error', 'Nothing was changed', error.message);
       return;
     }
     if (teacher.user_id) {
@@ -290,7 +293,7 @@ export function TeacherManagement() {
         .eq('school_id', activeSchool.id)
         .eq('user_id', teacher.user_id);
     }
-    notify('success', nextState ? 'Teacher activated' : 'Teacher deactivated', `${teacher.first_name} ${teacher.last_name}`);
+    notify('success', nextState ? 'Account is on' : 'Account is off', `${teacher.first_name} ${teacher.last_name}`);
     await loadData();
   };
 
@@ -317,11 +320,11 @@ export function TeacherManagement() {
         await sb.from('classes').update({ class_teacher_id: assignTeacher.id }).eq('id', assignClassId);
       }
 
-      notify('success', 'Assignment saved', 'Class and subject responsibility updated.');
+      notify('success', 'Class given');
       setAssignTeacher(null);
       await loadData();
     } catch (err) {
-      notify('error', 'Assignment failed', err instanceof Error ? err.message : undefined);
+      notify('error', 'The class was not saved', err instanceof Error ? err.message : undefined);
     } finally {
       setSaving(false);
     }
@@ -337,8 +340,7 @@ export function TeacherManagement() {
     if (!search.trim()) return true;
     const q = search.toLowerCase();
     return (
-      t.first_name.toLowerCase().includes(q) ||
-      t.last_name.toLowerCase().includes(q) ||
+      `${t.first_name} ${t.last_name}`.toLowerCase().includes(q) ||
       t.staff_number.toLowerCase().includes(q) ||
       t.email.toLowerCase().includes(q)
     );
@@ -351,7 +353,7 @@ export function TeacherManagement() {
     const formTeacherClasses: string[] = [];
 
     for (const a of tAssign) {
-      const clsLabel = a.class ? `${a.class.name}${a.class.arm ? a.class.arm : ''}`.trim() : '';
+      const clsLabel = a.class ? `${a.class.name} ${a.class.arm || ''}`.trim() : '';
       if (a.class_id) classIds.add(a.class_id);
       if (a.subject?.name) {
         subjectNames.add(a.subject.name);
@@ -384,388 +386,70 @@ export function TeacherManagement() {
 
   const openAssign = (t: Teacher) => {
     setAssignTeacher(t);
-    setShowAssignmentOptions(false);
     setAssignClassId(classes[0]?.id || '');
     setAssignSubjectId('');
     setIsClassTeacher(false);
     setScheduleSummary('');
   };
 
-  return (
-    <div>
-      <PageHeader
-        title="Teachers"
-        subtitle="Add teachers first, then assign each teacher their classes, subjects, and form class."
-        helpId="admin-add-teacher"
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setBulkResults(null);
-                setBulkText('');
-                setBulkOpen(true);
-              }}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <Users className="h-4 w-4 text-brand" />
-              <span>Paste teacher list</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowOptionalDetails(false);
-                setCreateOpen(true);
-              }}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white hover:bg-blue-700"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Add teacher</span>
-            </button>
-          </div>
-        }
-      />
+  const readyLines = parsedBulkLines.filter((l) => l.valid).length;
+  const copyText = async (text: string, done: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      notify('success', done);
+    } catch {
+      notify('error', 'Could not copy');
+    }
+  };
+  const closeTeacher = useCallback(() => setOpenId(null), []);
+  const openBulk = () => {
+    setBulkResults(null);
+    setBulkText('');
+    setBulkOpen(true);
+  };
+  const formClassOf = (t: Teacher) =>
+    classes.filter((c) => c.class_teacher_id === t.id).map((c) => `${c.name} ${c.arm}`.trim());
 
-      <div className="mb-4 flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
-        <SearchInput value={search} onChange={setSearch} placeholder="Search teacher name, staff ID, email..." />
-        <select
-          aria-label="Filter teachers by subject"
-          value={subjectFilter}
-          onChange={(e) => setSubjectFilter(e.target.value)}
-          className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 sm:w-auto sm:min-w-[180px]"
-        >
-          <option value="">All Subjects</option>
-          {subjects.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {loading ? (
-        <SkeletonRows rows={5} cols={4} />
-      ) : filtered.length === 0 ? (
-        <EmptyState
-          icon={Users}
-          title="No teachers added yet"
-          description="Add your teaching staff so they can take daily attendance, post homework, and enter scores."
-          helpId="admin-add-teacher"
-          steps={[
-            'Tap "Add teacher" or paste up to 20 staff lines with "Add several teachers".',
-            'Share each teacher’s temporary password on WhatsApp.',
-            'Assign each teacher their classes, subjects, and form teacher role.',
-          ]}
-          action={
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  setBulkResults(null);
-                  setBulkText('');
-                  setBulkOpen(true);
-                }}
-                className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50"
-              >
-                <Users className="h-4 w-4" />
-                <span>Paste teacher list</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setCreateOpen(true)}
-                className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white"
-              >
-                <Plus className="h-4 w-4" />
-                <span>Add first teacher</span>
-              </button>
-            </>
-          }
-        />
-      ) : (
-        <>
-        {/* Phones: one card per teacher, nothing to scroll sideways */}
-        <div className="space-y-3 md:hidden">
-          {filtered.map((t) => {
-            const tAssign = assignments.filter((a) => a.teacher_id === t.id);
-            const { subjectsList, groups, summary } = summarizeTeacher(tAssign);
-            return (
-              <article key={t.id} className="rounded-xl border border-slate-200 bg-white p-4">
-                <div className="flex items-start gap-3">
-                  <Avatar name={`${t.first_name} ${t.last_name}`} src={t.avatar_url} size="sm" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold text-slate-900">
-                      {t.first_name} {t.last_name}
-                    </p>
-                    {summary ? (
-                      <p className="text-xs font-medium text-slate-600 tabular-nums">{summary}</p>
-                    ) : (
-                      <p className="text-xs text-slate-400">No subjects yet</p>
-                    )}
-                    <p className="mt-0.5 truncate text-[11px] text-slate-500">
-                      {t.staff_number} · {t.email}
-                    </p>
-                    <button type="button" onClick={() => void prepareInvite(`${t.first_name} ${t.last_name}`, t.email, t.phone)} className="mt-1 min-h-[36px] text-xs font-semibold text-emerald-700 hover:underline">WhatsApp invite</button>
-                  </div>
-                  <StatusText tone={t.is_active ? 'success' : 'danger'} label={t.is_active ? 'Active' : 'Inactive'} />
-                </div>
-
-                {tAssign.length === 0 ? (
-                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                    <span className="text-xs text-slate-500">No subjects yet</span>
-                    <button
-                      type="button"
-                      onClick={() => openAssign(t)}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-semibold text-white hover:bg-brand-hover"
-                    >
-                      <BookOpen className="h-3.5 w-3.5" />
-                      <span>Assign</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="mt-3 space-y-2.5 border-t border-slate-100 pt-3">
-                    <div>
-                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Subjects</p>
-                      <div className="mt-1.5 flex flex-wrap gap-1.5">
-                        {subjectsList.length > 0 ? (
-                          subjectsList.map((sub) => (
-                            <span
-                              key={sub}
-                              className="rounded-md bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-900"
-                            >
-                              {sub}
-                            </span>
-                          ))
-                        ) : (
-                          <span className="text-xs text-slate-400">No subjects yet</span>
-                        )}
-                      </div>
-                    </div>
-                    <div>
-                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Classes</p>
-                      <div className="mt-1 space-y-1 text-xs text-slate-700">
-                        {groups.map((g) => (
-                          <p key={g.subject} className="break-words">
-                            <span className="font-semibold text-slate-900">{g.subject}:</span>{' '}
-                            {g.classes.join(', ')}
-                          </p>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => openAssign(t)}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    <BookOpen className="h-3.5 w-3.5" />
-                    <span>Set classes</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleToggleActive(t)}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    <Power className="h-3.5 w-3.5" />
-                    <span>{t.is_active ? 'Deactivate' : 'Activate'}</span>
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-
-        <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white md:block">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                <tr>
-                  <th className="px-4 py-3">Teacher</th>
-                  <th className="px-4 py-3">Subjects</th>
-                  <th className="min-w-[220px] px-4 py-3">Classes</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filtered.map((t) => {
-                  const tAssign = assignments.filter((a) => a.teacher_id === t.id);
-                  const { subjectsList, groups, summary } = summarizeTeacher(tAssign);
-                  return (
-                    <tr key={t.id} className="align-top hover:bg-slate-50/70">
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-3">
-                          <Avatar name={`${t.first_name} ${t.last_name}`} src={t.avatar_url} size="sm" />
-                          <div className="min-w-0">
-                            <p className="font-semibold text-slate-900">
-                              {t.first_name} {t.last_name}
-                            </p>
-                            {summary ? (
-                              <p className="text-xs font-medium text-slate-600 tabular-nums">{summary}</p>
-                            ) : (
-                              <p className="text-xs text-slate-400">No subjects yet</p>
-                            )}
-                            <p className="text-[11px] text-slate-500">
-                              {t.staff_number} · {t.email}
-                            </p>
-                            <button type="button" onClick={() => void prepareInvite(`${t.first_name} ${t.last_name}`, t.email, t.phone)} className="mt-1 min-h-[36px] text-xs font-semibold text-emerald-700 hover:underline">WhatsApp invite</button>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        {subjectsList.length === 0 ? (
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs text-slate-400">No subjects yet</span>
-                            {tAssign.length === 0 && (
-                              <button
-                                type="button"
-                                onClick={() => openAssign(t)}
-                                className="inline-flex min-h-[30px] items-center rounded-md bg-brand px-2.5 text-xs font-semibold text-white hover:bg-brand-hover"
-                              >
-                                Assign
-                              </button>
-                            )}
-                          </div>
-                        ) : (
-                          <div className="flex flex-wrap gap-1.5">
-                            {subjectsList.map((sub) => (
-                              <span
-                                key={sub}
-                                className="rounded-md bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-900"
-                              >
-                                {sub}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-xs text-slate-700">
-                        {groups.length === 0 ? (
-                          <span className="text-slate-400">—</span>
-                        ) : (
-                          <div className="space-y-1">
-                            {groups.map((g) => (
-                              <p key={g.subject}>
-                                <span className="font-semibold text-slate-900">{g.subject}:</span>{' '}
-                                {g.classes.join(', ')}
-                              </p>
-                            ))}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <StatusText tone={t.is_active ? 'success' : 'danger'} label={t.is_active ? 'Active' : 'Inactive'} />
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openAssign(t)}
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                          >
-                            <BookOpen className="h-3.5 w-3.5" />
-                            <span>Set classes</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleActive(t)}
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                            title={t.is_active ? 'Deactivate account' : 'Activate account'}
-                          >
-                            <Power className="h-3.5 w-3.5" />
-                            <span>{t.is_active ? 'Deactivate' : 'Activate'}</span>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-        </>
-      )}
-
+  const dialogs = (
+    <>
       <Modal open={Boolean(invite)} onClose={() => setInvite(null)} title="Invite on WhatsApp" subtitle={invite?.name}>
-        <a href={invite?.href} target="_blank" rel="noreferrer" onClick={() => setInvite(null)} className="flex min-h-[46px] items-center justify-center rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white">
+        <p className="mb-4 text-slate-700">
+          The message has a link for setting a password. The link works once. You can send it again from the teacher’s page.
+        </p>
+        <a href={invite?.href} target="_blank" rel="noreferrer" onClick={() => setInvite(null)} className="btn-main w-full">
+          <MessageCircle className="h-5 w-5" />
           Open WhatsApp
         </a>
-        <p className="mt-2 text-xs text-slate-500">The password link works once and expires. Send it again from the teacher list if needed.</p>
       </Modal>
 
-      {/* Provision Teacher Modal */}
-      <Modal
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        title="Provision Teacher Account"
-        subtitle="Creates the teacher login cleanly via Edge Function without affecting your admin session."
-      >
-        <form onSubmit={handleCreateTeacher} className="space-y-3.5">
-          <p className="text-sm text-slate-600">Start with the teacher's name and email. You can add the remaining details later.</p>
-          <div className="space-y-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Teacher's full name</label>
-              <input type="text" required value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="e.g. Chinedu Okafor" className="mt-1 min-h-[46px] w-full rounded-lg border border-slate-200 px-3 text-sm" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Email address</label>
-              <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="teacher@school.com" className="mt-1 min-h-[46px] w-full rounded-lg border border-slate-200 px-3 text-sm" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Phone number <span className="font-normal text-slate-400">· optional</span></label>
-              <input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="080..." className="mt-1 min-h-[46px] w-full rounded-lg border border-slate-200 px-3 text-sm" />
-            </div>
-          </div>
-          <div className="rounded-xl border border-slate-200">
-            <button type="button" onClick={() => setShowOptionalDetails((v) => !v)} aria-expanded={showOptionalDetails} className="flex min-h-[46px] w-full items-center justify-between px-3.5 text-left text-sm font-semibold text-slate-700">
-              <span>Additional details <span className="font-normal text-slate-400">· optional</span></span>
-              <span className="text-slate-400">{showOptionalDetails ? '−' : '+'}</span>
-            </button>
-            {showOptionalDetails && <div className="space-y-3 border-t border-slate-100 p-3.5">
-              <div><label className="block text-xs font-medium text-slate-700">Qualification</label><input type="text" value={qualification} onChange={(e) => setQualification(e.target.value)} placeholder="e.g. B.Ed Mathematics" className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm" /></div>
-              <div><label className="block text-xs font-medium text-slate-700">Teaching specialisation</label><input type="text" value={specialization} onChange={(e) => setSpecialization(e.target.value)} placeholder="e.g. Sciences / JSS" className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm" /></div>
-              <div><label className="block text-xs font-medium text-slate-700">Temporary password <span className="font-normal text-slate-400">· optional</span></label><input type="password" minLength={8} value={tempPassword} onChange={(e) => setTempPassword(e.target.value)} placeholder="Leave blank to use an invite link" className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm" /></div>
-            </div>}
-          </div>
-          <p className="text-xs text-slate-500">A staff number will be generated automatically. Next, you can send the invite on WhatsApp.</p>
-          <div className="flex justify-end gap-2 pt-3">
-            <button
-              type="button"
-              onClick={() => setCreateOpen(false)}
-              className="min-h-[42px] rounded-lg border border-slate-200 px-4 text-sm font-medium text-slate-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
-            >
-              <UserCheck className="h-4 w-4" />
-              <span>{saving ? 'Provisioning...' : 'Provision Teacher'}</span>
-            </button>
-          </div>
-        </form>
-      </Modal>
+      <ConfirmDialog
+        open={Boolean(turnOff)}
+        onClose={() => setTurnOff(null)}
+        onConfirm={() => {
+          if (turnOff) void handleToggleActive(turnOff);
+          setTurnOff(null);
+        }}
+        title={`Turn off ${turnOff?.first_name || 'this'}’s account?`}
+        message="They can no longer sign in. Their past work stays, and you can turn the account on again."
+        confirmLabel="Turn off account"
+        destructive
+      />
 
-      {/* Assign Class & Subject Modal */}
       <Modal
         open={Boolean(assignTeacher)}
         onClose={() => setAssignTeacher(null)}
-        title={`Set teaching responsibilities` }
-        subtitle={`Choose the class and subject for ${assignTeacher?.first_name || 'this teacher'}. You can update assignments later.`}
+        title="Give a class"
+        subtitle={assignTeacher ? `${assignTeacher.first_name} ${assignTeacher.last_name}` : undefined}
       >
         <form onSubmit={handleAssignSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700">Class Arm</label>
+            <label className="label" htmlFor="assign-class">Class</label>
             <select
+              id="assign-class"
               required
               value={assignClassId}
               onChange={(e) => setAssignClassId(e.target.value)}
-              className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+              className="field mt-1.5 w-full"
             >
               {classes.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -775,276 +459,418 @@ export function TeacherManagement() {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700">Subject</label>
+            <label className="label" htmlFor="assign-subject">Subject</label>
             <select
+              id="assign-subject"
               value={assignSubjectId}
               onChange={(e) => setAssignSubjectId(e.target.value)}
-              className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+              className="field mt-1.5 w-full"
             >
-              <option value="">General / Class Form Teacher Only</option>
+              <option value="">No subject, form teacher only</option>
               {subjects.map((s) => {
                 const held = assignments.find((a) => a.class_id === assignClassId && a.subject_id === s.id);
                 const who = held && teachers.find((t) => t.id === held.teacher_id);
+                const mine = held?.teacher_id === assignTeacher?.id;
                 return (
-                  <option key={s.id} value={s.id} disabled={held?.teacher_id === assignTeacher?.id}>
-                    {s.name} ({s.code}){held ? held.teacher_id === assignTeacher?.id ? ' · already assigned' : ` · also ${who ? who.last_name : 'another teacher'}` : ''}
+                  <option key={s.id} value={s.id} disabled={Boolean(held) && mine}>
+                    {s.name}
+                    {held ? (mine ? ' (already theirs)' : ` (also ${who ? who.last_name : 'another teacher'})`) : ''}
                   </option>
                 );
               })}
             </select>
           </div>
-          <div className="rounded-xl border border-slate-200">
-            <button type="button" onClick={() => setShowAssignmentOptions((v) => !v)} aria-expanded={showAssignmentOptions} className="flex min-h-[44px] w-full items-center justify-between px-3.5 text-left text-xs font-semibold text-slate-700">
-              <span>More assignment options <span className="font-normal text-slate-400">· optional</span></span>
-              <span className="text-slate-400">{showAssignmentOptions ? '−' : '+'}</span>
+          <label className="flex min-h-[52px] items-center gap-3 rounded-xl bg-slate-100 px-4 py-3">
+            <input
+              type="checkbox"
+              checked={isClassTeacher}
+              onChange={(e) => setIsClassTeacher(e.target.checked)}
+              className="h-5 w-5 shrink-0 accent-[var(--brand)]"
+            />
+            <span>Also the form teacher of this class</span>
+          </label>
+          <div>
+            <label className="label" htmlFor="assign-note">Days or times (you can leave this empty)</label>
+            <input
+              id="assign-note"
+              type="text"
+              value={scheduleSummary}
+              onChange={(e) => setScheduleSummary(e.target.value)}
+              placeholder="Monday and Wednesday"
+              className="field mt-1.5 w-full"
+            />
+          </div>
+          <button type="submit" disabled={saving} className="btn-main w-full">
+            {saving ? 'Saving' : 'Save'}
+          </button>
+        </form>
+      </Modal>
+    </>
+  );
+
+  const shown = openId ? teachers.find((t) => t.id === openId) : undefined;
+  if (shown) {
+    const name = `${shown.first_name} ${shown.last_name}`;
+    const { groups } = summarizeTeacher(assignments.filter((a) => a.teacher_id === shown.id));
+    const teaches = groups.filter((g) => g.subject !== 'Class teacher');
+    const formClasses = formClassOf(shown);
+    return (
+      <SubPage key={shown.id} id={`teacher:${shown.id}`} onClose={closeTeacher}>
+        <PageHeader
+          title={name}
+          subtitle={shown.is_active ? 'Teacher' : 'Account is off'}
+          barActions={null}
+          actions={
+            <button type="button" onClick={() => openAssign(shown)} className="btn-main">
+              <BookOpen className="h-5 w-5" />
+              Give a class
             </button>
-            {showAssignmentOptions && <div className="space-y-3 border-t border-slate-100 p-3.5">
-              <div>
-                <label className="block text-xs font-medium text-slate-700">Timetable note</label>
-                <input type="text" value={scheduleSummary} onChange={(e) => setScheduleSummary(e.target.value)} placeholder="e.g. Monday and Wednesday" className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm" />
+          }
+        />
+        <PageBand>
+          <div className="flex items-center gap-4">
+            <Avatar name={name} src={shown.avatar_url} size="lg" tone="accent" />
+            <div className="min-w-0">
+              <p className="text-xl font-bold">
+                {formClasses.length > 0 ? `Form teacher of ${formClasses.join(' and ')}` : 'No form class'}
+              </p>
+              <p className="text-white/80">Staff number {shown.staff_number}</p>
+            </div>
+          </div>
+        </PageBand>
+
+        <div className="grid grid-cols-2 gap-2.5 lg:max-w-md">
+          {shown.phone ? (
+            <a href={`tel:${shown.phone}`} className="btn-plain">
+              <Phone className="h-5 w-5" />
+              Call
+            </a>
+          ) : (
+            <span className="flex items-center justify-center rounded-xl bg-slate-100 text-sm text-slate-600">No phone</span>
+          )}
+          <button type="button" onClick={() => void prepareInvite(name, shown.email, shown.phone)} className="btn-plain">
+            <MessageCircle className="h-5 w-5" />
+            Invite
+          </button>
+        </div>
+
+        <h2 className="mt-8 text-xl font-bold">What {shown.first_name} teaches</h2>
+        {teaches.length === 0 ? (
+          <p className="mt-3 rounded-xl bg-slate-100 p-4 text-slate-700">
+            No classes yet. {shown.first_name} cannot enter scores until you give a class and subject.
+          </p>
+        ) : (
+          <List columns>
+            {teaches.map((g) => (
+              <ListRow key={g.subject} icon={BookOpen} title={g.subject} detail={g.classes.join(', ')} />
+            ))}
+          </List>
+        )}
+
+        <h2 className="mt-8 text-xl font-bold">Details</h2>
+        <dl className="mt-1 divide-y divide-slate-200">
+          {[
+            ['Email', shown.email],
+            ['Phone', shown.phone],
+            ['Qualification', shown.qualification],
+            ['Teaches best', shown.specialization],
+          ]
+            .filter(([, value]) => value)
+            .map(([label, value]) => (
+              <div key={label} className="flex items-baseline justify-between gap-4 py-3">
+                <dt className="shrink-0 text-slate-600">{label}</dt>
+                <dd className="min-w-0 text-right font-bold [overflow-wrap:anywhere]">{value}</dd>
               </div>
-              <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
-                <input type="checkbox" checked={isClassTeacher} onChange={(e) => setIsClassTeacher(e.target.checked)} className="h-4 w-4 rounded border-slate-300 text-blue-600" />
-                <span>Also make this teacher the class teacher</span>
-              </label>
-            </div>}
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setAssignTeacher(null)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700"
-            >
-              Cancel
+            ))}
+        </dl>
+
+        {shown.is_active ? (
+          <button type="button" onClick={() => setTurnOff(shown)} className="btn-plain btn-red mt-6 w-full lg:w-auto">
+            <Power className="h-5 w-5" />
+            Turn off account
+          </button>
+        ) : (
+          <button type="button" onClick={() => void handleToggleActive(shown)} className="btn-plain mt-6 w-full lg:w-auto">
+            <Power className="h-5 w-5" />
+            Turn on account
+          </button>
+        )}
+        <StickyAction>
+          <button type="button" onClick={() => openAssign(shown)} className="btn-main">
+            <BookOpen className="h-5 w-5" />
+            Give a class
+          </button>
+        </StickyAction>
+        {dialogs}
+      </SubPage>
+    );
+  }
+
+  const addButton = (
+    <button type="button" onClick={() => setCreateOpen(true)} className="btn-main">
+      <Plus className="h-5 w-5" />
+      <span>Add a teacher</span>
+    </button>
+  );
+
+  return (
+    <div>
+      <PageHeader
+        title="Teachers"
+        helpId="admin-add-teacher"
+        actions={
+          <>
+            <button type="button" onClick={openBulk} className="btn-plain">
+              <Users className="h-5 w-5" />
+              <span>Add many</span>
             </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="min-h-[40px] rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white"
-            >
-              {saving ? 'Saving...' : 'Save responsibilities'}
+            {addButton}
+          </>
+        }
+        barActions={null}
+      />
+
+      {loading ? (
+        <SkeletonRows rows={5} cols={4} />
+      ) : teachers.length === 0 ? (
+        <EmptyState
+          icon={Users}
+          title="No teachers yet"
+          description="Add your teachers so they can mark attendance, set homework and enter scores."
+          action={
+            <button type="button" onClick={openBulk} className="btn-plain">
+              <Users className="h-5 w-5" />
+              <span>Add many at once</span>
             </button>
+          }
+        />
+      ) : (
+        <>
+          <div className="mb-3 flex flex-col gap-2.5 sm:flex-row">
+            <SearchInput value={search} onChange={setSearch} placeholder="Find a teacher" />
+            <select
+              aria-label="Show teachers of"
+              value={subjectFilter}
+              onChange={(e) => setSubjectFilter(e.target.value)}
+              className="field w-full sm:w-auto"
+            >
+              <option value="">All subjects</option>
+              {subjects.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
           </div>
+          {filtered.length === 0 ? (
+            <p className="py-8 text-center text-slate-600">No teacher matches.</p>
+          ) : (
+            <List columns>
+              {filtered.map((t) => {
+                const { summary } = summarizeTeacher(assignments.filter((a) => a.teacher_id === t.id));
+                const formClasses = formClassOf(t);
+                return (
+                  <ListRow
+                    key={t.id}
+                    lead={<Avatar name={`${t.first_name} ${t.last_name}`} src={t.avatar_url} />}
+                    title={`${t.first_name} ${t.last_name}`}
+                    detail={
+                      [formClasses.length > 0 ? `Form teacher, ${formClasses.join(', ')}` : '', summary]
+                        .filter(Boolean)
+                        .join('. ') || t.email
+                    }
+                    side={!t.is_active ? 'Off' : summary ? undefined : 'No classes'}
+                    sideTone={!t.is_active ? 'bad' : 'warn'}
+                    onClick={() => setOpenId(t.id)}
+                  />
+                );
+              })}
+            </List>
+          )}
+          <button type="button" onClick={openBulk} className="btn-plain mt-5 w-full lg:hidden">
+            <Users className="h-5 w-5" />
+            <span>Add many at once</span>
+          </button>
+        </>
+      )}
+      <StickyAction>{addButton}</StickyAction>
+      {dialogs}
+
+      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Add a teacher" subtitle="Next, you can invite them on WhatsApp.">
+        <form onSubmit={handleCreateTeacher} className="space-y-4">
+          <div>
+            <label className="label" htmlFor="teacher-name">Full name</label>
+            <input id="teacher-name" type="text" required value={fullName} onChange={(e) => setFullName(e.target.value)} className="field mt-1.5 w-full" />
+          </div>
+          <div>
+            <label className="label" htmlFor="teacher-email">Email</label>
+            <input id="teacher-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="field mt-1.5 w-full" />
+          </div>
+          <div>
+            <label className="label" htmlFor="teacher-phone">Phone (for WhatsApp)</label>
+            <input id="teacher-phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} className="field mt-1.5 w-full" />
+          </div>
+          <Fold title="More details" detail="You can leave these empty">
+            <div>
+              <label className="label" htmlFor="teacher-qualification">Qualification</label>
+              <input id="teacher-qualification" type="text" value={qualification} onChange={(e) => setQualification(e.target.value)} placeholder="B.Ed Mathematics" className="field mt-1.5 w-full" />
+            </div>
+            <div>
+              <label className="label" htmlFor="teacher-best">Teaches best</label>
+              <input id="teacher-best" type="text" value={specialization} onChange={(e) => setSpecialization(e.target.value)} placeholder="Sciences, JSS" className="field mt-1.5 w-full" />
+            </div>
+            <div>
+              <label className="label" htmlFor="teacher-password">First password (8 letters or more)</label>
+              <input id="teacher-password" type="password" autoComplete="new-password" minLength={8} value={tempPassword} onChange={(e) => setTempPassword(e.target.value)} className="field mt-1.5 w-full" />
+              <p className="mt-1.5 text-sm text-slate-600">Leave it empty and they choose their own from the invite.</p>
+            </div>
+          </Fold>
+          <button type="submit" disabled={saving} className="btn-main w-full">
+            <UserCheck className="h-5 w-5" />
+            <span>{saving ? 'Adding' : 'Add teacher'}</span>
+          </button>
         </form>
       </Modal>
 
-      {/* Bulk Add Several Teachers Modal */}
       <Modal
         open={bulkOpen}
         onClose={() => setBulkOpen(false)}
         size="lg"
-        title={bulkResults ? 'Teacher logins ready' : 'Add several teachers'}
-        subtitle={
-          bulkResults
-            ? 'Copy or download temporary passwords before closing this window.'
-            : 'Paste one teacher per line: Name, Email, Phone (up to 20 teachers).'
-        }
+        title={bulkResults ? 'Teachers added' : 'Add many teachers'}
+        subtitle={bulkResults ? 'Send or save the passwords before you close this.' : 'One teacher on each line, up to 20.'}
       >
         {!bulkResults ? (
           <div className="space-y-4">
-            <textarea
-              rows={6}
-              value={bulkText}
-              onChange={(e) => setBulkText(e.target.value)}
-              placeholder={`Mrs. Ngozi Okafor, ngozi@school.edu.ng, 08031234567\nMr. Tunde Adeyemi, tunde@school.edu.ng, 08051234567`}
-              className="w-full rounded-xl border border-slate-200 bg-white p-3 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15"
-            />
+            <div>
+              <label className="label" htmlFor="bulk-teachers">Name, email, phone</label>
+              <textarea
+                id="bulk-teachers"
+                rows={6}
+                value={bulkText}
+                onChange={(e) => setBulkText(e.target.value)}
+                placeholder={'Ngozi Okafor, ngozi@school.edu.ng, 08031234567\nTunde Adeyemi, tunde@school.edu.ng, 08051234567'}
+                className="field mt-1.5 w-full"
+              />
+            </div>
             {totalBulkLines > 20 && (
-              <p className="text-xs font-medium text-amber-700">
-                Only the first 20 lines will be added in this batch ({totalBulkLines} entered).
+              <p className="text-sm font-bold text-amber-700">
+                Only the first 20 of your {totalBulkLines} lines will be added now.
               </p>
             )}
             {parsedBulkLines.length > 0 && (
-              <div className="max-h-52 overflow-auto rounded-xl border border-slate-200">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 font-semibold text-slate-600">
-                    <tr>
-                      <th className="px-3 py-2">Name</th>
-                      <th className="px-3 py-2">Email</th>
-                      <th className="px-3 py-2">Phone</th>
-                      <th className="px-3 py-2">Check</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {parsedBulkLines.map((row) => (
-                      <tr key={row.index} className={row.valid ? '' : 'bg-red-50/60'}>
-                        <td className="px-3 py-2 font-medium text-slate-900">{row.name || '—'}</td>
-                        <td className="px-3 py-2 text-slate-700">{row.email || '—'}</td>
-                        <td className="px-3 py-2 text-slate-600">{row.phone || '—'}</td>
-                        <td className="px-3 py-2">
-                          {row.valid ? (
-                            <span className="font-semibold text-emerald-700">Ready</span>
-                          ) : (
-                            <span className="text-red-700">{row.issues.join(', ')}</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <ul className="divide-y divide-slate-200">
+                {parsedBulkLines.map((row) => (
+                  <li key={row.index} className="flex items-center justify-between gap-3 py-3">
+                    <span className="min-w-0">
+                      <span className="block font-bold">{row.name || 'No name'}</span>
+                      <span className="block text-sm text-slate-600 [overflow-wrap:anywhere]">
+                        {[row.email, row.phone].filter(Boolean).join(', ') || 'No email'}
+                      </span>
+                    </span>
+                    <span className={`shrink-0 text-right text-sm font-bold ${row.valid ? 'text-emerald-700' : 'text-red-700'}`}>
+                      {row.valid ? 'Ready' : row.issues.join(', ')}
+                    </span>
+                  </li>
+                ))}
+              </ul>
             )}
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setBulkOpen(false)}
-                className="min-h-[42px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={bulkBusy || parsedBulkLines.filter((l) => l.valid).length === 0}
-                onClick={() => void handleBulkCreate()}
-                className="min-h-[42px] rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
-              >
-                {bulkBusy
-                  ? 'Creating accounts...'
-                  : `Create ${parsedBulkLines.filter((l) => l.valid).length} teacher(s)`}
-              </button>
-            </div>
+            <button
+              type="button"
+              disabled={bulkBusy || readyLines === 0}
+              onClick={() => void handleBulkCreate()}
+              className="btn-main w-full"
+            >
+              {bulkBusy ? 'Adding' : readyLines === 1 ? 'Add 1 teacher' : `Add ${readyLines} teachers`}
+            </button>
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-              <span>
-                {bulkResults.filter((r) => r.status === 'created').length} created ·{' '}
-                {bulkResults.filter((r) => r.status === 'existing').length} already existed ·{' '}
-                {bulkResults.filter((r) => r.status === 'failed').length} failed
-              </span>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const text = bulkResults
-                      .filter((r) => r.status !== 'failed')
-                      .map((r) => teacherShareText(r))
-                      .join('\n\n---\n\n');
-                    try {
-                      await navigator.clipboard.writeText(text);
-                      notify('success', 'All teacher logins copied');
-                    } catch {
-                      notify('error', 'Could not copy');
-                    }
-                  }}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                  <span>Copy all</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    downloadCsv(
-                      `teacher-logins-${new Date().toISOString().slice(0, 10)}.csv`,
-                      ['Name', 'Email', 'Phone', 'Status', 'Temporary password', 'Website'],
-                      bulkResults.map((r) => [
-                        r.name,
-                        r.email,
-                        r.phone,
-                        r.status,
-                        r.password,
-                        window.location.origin,
-                      ])
-                    )
-                  }
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Download CSV</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="max-h-72 space-y-2 overflow-auto">
-              {bulkResults.map((r) => (
-                <div
-                  key={r.email}
-                  className={`rounded-xl border p-3 text-xs ${
-                    r.status === 'failed' ? 'border-red-200 bg-red-50/60' : 'border-slate-200 bg-white'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <p className="font-semibold text-slate-900">{r.name}</p>
-                      <p className="mt-0.5 text-slate-600">
-                        {r.email}
-                        {r.password && (
-                          <>
-                            {' · '}
-                            <span className="font-mono font-semibold text-slate-900">{r.password}</span>
-                          </>
-                        )}
-                      </p>
-                      {r.status === 'existing' && (
-                        <p className="mt-0.5 text-amber-700">Already had an account — password unchanged.</p>
-                      )}
-                      {r.status === 'failed' && (
-                        <p className="mt-0.5 text-red-700">{r.error || 'Could not create account.'}</p>
-                      )}
-                    </div>
-                    {r.status !== 'failed' && (
-                      <div className="flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await navigator.clipboard.writeText(teacherShareText(r));
-                              notify('success', 'Copied');
-                            } catch {
-                              notify('error', 'Could not copy');
-                            }
-                          }}
-                          className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-slate-200 px-2.5 font-medium text-slate-700"
-                        >
-                          <Copy className="h-3.5 w-3.5" />
-                          <span>Copy</span>
-                        </button>
-                        {r.phone && (
-                          <a
-                            href={r.password ? teacherWaHref(r) : undefined}
-                            onClick={(e) => {
-                              if (r.password) return;
-                              e.preventDefault();
-                              void prepareInvite(r.name, r.email, r.phone);
-                            }}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-emerald-600 px-2.5 font-medium text-white"
-                          >
-                            <MessageCircle className="h-3.5 w-3.5" />
-                            <span>WhatsApp</span>
-                          </a>
-                        )}
-                        {r.teacher && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setBulkOpen(false);
-                              openAssign(r.teacher!);
-                            }}
-                            className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-brand px-2.5 font-semibold text-white hover:bg-brand-hover"
-                          >
-                            <BookOpen className="h-3.5 w-3.5" />
-                            <span>Assign classes and subjects</span>
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="flex justify-end">
+            <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => setBulkOpen(false)}
-                className="min-h-[42px] rounded-lg bg-brand px-5 text-xs font-semibold text-white"
+                onClick={() =>
+                  void copyText(
+                    bulkResults.filter((r) => r.status !== 'failed').map((r) => teacherShareText(r)).join('\n\n---\n\n'),
+                    'All copied'
+                  )
+                }
+                className="btn-plain"
               >
-                Done
+                <Copy className="h-5 w-5" />
+                <span>Copy all</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadCsv(
+                    `teacher-logins-${new Date().toISOString().slice(0, 10)}.csv`,
+                    ['Name', 'Email', 'Phone', 'Status', 'Temporary password', 'Website'],
+                    bulkResults.map((r) => [r.name, r.email, r.phone, r.status, r.password, window.location.origin])
+                  )
+                }
+                className="btn-plain"
+              >
+                <Download className="h-5 w-5" />
+                <span>Save as file</span>
               </button>
             </div>
+            <ul className="divide-y divide-slate-200">
+              {bulkResults.map((r) => (
+                <li key={r.email} className="py-4">
+                  <p className="font-bold">{r.name}</p>
+                  <p className="text-sm text-slate-600 [overflow-wrap:anywhere]">{r.email}</p>
+                  {r.password && (
+                    <p className="text-sm">
+                      Password: <span className="font-mono font-bold">{r.password}</span>
+                    </p>
+                  )}
+                  {r.status === 'existing' && (
+                    <p className="text-sm text-amber-700">They already had an account. Their password is the same.</p>
+                  )}
+                  {r.status === 'failed' && <p className="text-sm text-red-700">{r.error || 'This account was not made.'}</p>}
+                  {r.status !== 'failed' && (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {r.phone && (
+                        <a
+                          href={r.password ? teacherWaHref(r) : undefined}
+                          onClick={(e) => {
+                            if (r.password) return;
+                            e.preventDefault();
+                            void prepareInvite(r.name, r.email, r.phone);
+                          }}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="btn-plain btn-small"
+                        >
+                          <MessageCircle className="h-4 w-4" />
+                          <span>WhatsApp</span>
+                        </a>
+                      )}
+                      <button type="button" onClick={() => void copyText(teacherShareText(r), 'Copied')} className="btn-plain btn-small">
+                        <Copy className="h-4 w-4" />
+                        <span>Copy</span>
+                      </button>
+                      {r.teacher && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBulkOpen(false);
+                            openAssign(r.teacher!);
+                          }}
+                          className="btn-plain btn-small"
+                        >
+                          <BookOpen className="h-4 w-4" />
+                          <span>Give a class</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <button type="button" onClick={() => setBulkOpen(false)} className="btn-main w-full">
+              Done
+            </button>
           </div>
         )}
       </Modal>

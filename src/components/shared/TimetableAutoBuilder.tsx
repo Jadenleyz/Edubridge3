@@ -1,17 +1,18 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, GripVertical, Lightbulb, Minus, Plus, RefreshCw, Sparkles, Trash2, Undo2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Minus, Plus, Sparkles, Undo2 } from 'lucide-react';
+import { Meter } from '../layout/Band';
+import { textLink } from '../ui/buttons';
 import { Modal } from '../ui/Primitives';
+import { BreaksEditor, DayPicker } from './SchoolDayEditor';
 import { useToast } from '../ui/Toast';
 import { requireSupabase } from '../../lib/supabase';
 import { fetchTimetableAiPlan, fetchTimetableAiSuggestions, type TimetableAiPlan } from '../../lib/aiClient';
 import { analysePlan, describePlanForAi, type PlannerFix, type PlanFinding } from '../../lib/timetablePlanner';
 import {
-  ALL_WEEK_DAYS,
   buildPeriods,
   loadSchoolSchedule,
   saveSchedule,
   saveSchoolSchedule,
-  type FixedSlot,
   type Schedule,
   type TimetableConfig,
 } from '../../lib/schedule';
@@ -58,10 +59,10 @@ type Row = { perWeek: number; teacher_id: string; double?: boolean; morning?: bo
 type Step = 'day' | 'subjects' | 'plan' | 'review';
 
 const STEPS: Array<{ id: Step; label: string }> = [
-  { id: 'day', label: '1. School day & fixed slots' },
-  { id: 'subjects', label: '2. Subjects' },
-  { id: 'plan', label: '3. Review & fix' },
-  { id: 'review', label: '4. Review & publish' },
+  { id: 'day', label: 'The school day' },
+  { id: 'subjects', label: 'Subjects and teachers' },
+  { id: 'plan', label: 'Check the plan' },
+  { id: 'review', label: 'Look and share' },
 ];
 
 const DAY_SHORT: Record<number, string> = { 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri' };
@@ -130,43 +131,6 @@ export function TimetableAutoBuilder(p: Props) {
 
   const change = (patch: Partial<Schedule>) => setSchedule((prev) => ({ ...prev, ...patch }));
   const num = (v: string, min: number, max: number) => Math.max(min, Math.min(max, Number(v) || min));
-
-  const toggleDay = (day: number) => {
-    const exists = activeDays.includes(day);
-    if (exists && activeDays.length === 1) return;
-    const next = exists ? activeDays.filter((d) => d !== day) : [...activeDays, day].sort();
-    change({ days: next });
-  };
-
-  const updateFixedSlot = (id: string, patch: Partial<FixedSlot>) => {
-    change({
-      fixedSlots: schedule.fixedSlots.map((f) => (f.id === id ? { ...f, ...patch } : f)),
-    });
-  };
-
-  const toggleFixedSlotDay = (id: string, day: number) => {
-    const slot = schedule.fixedSlots.find((f) => f.id === id);
-    if (!slot) return;
-    const exists = slot.days.includes(day);
-    if (exists && slot.days.length === 1) return;
-    const days = exists ? slot.days.filter((d) => d !== day) : [...slot.days, day].sort();
-    updateFixedSlot(id, { days });
-  };
-
-  const addFixedSlot = () => {
-    const newSlot: FixedSlot = {
-      id: `fixed-${Date.now()}`,
-      name: 'Assembly / Break',
-      start: '10:15',
-      end: '10:35',
-      days: [...activeDays],
-    };
-    change({ fixedSlots: [...schedule.fixedSlots, newSlot] });
-  };
-
-  const removeFixedSlot = (id: string) => {
-    change({ fixedSlots: schedule.fixedSlots.filter((f) => f.id !== id) });
-  };
 
   // Build initial subject plans from current timetable and teacher assignments.
   useEffect(() => {
@@ -439,7 +403,7 @@ export function TimetableAutoBuilder(p: Props) {
       .filter((entry) => entry.plan.length > 0 || (entry.kept && entry.kept.length > 0));
 
     if (classPlans.length === 0) {
-      notify('info', 'Add subjects first', 'Set at least one period per week before creating a draft.');
+      notify('info', 'Add subjects first', 'Each class needs at least one lesson a week.');
       return null;
     }
 
@@ -475,7 +439,7 @@ export function TimetableAutoBuilder(p: Props) {
     if (!drafts || !activeDraft) return;
     const plan = buildPlanForClass(activeDraft.classId);
     if (plan.length === 0) {
-      notify('info', 'No subjects configured for this class');
+      notify('info', 'This class has no subjects yet');
       return;
     }
     const rules = {
@@ -501,7 +465,7 @@ export function TimetableAutoBuilder(p: Props) {
     );
     setSelectedCell(null);
     setClashWarning(null);
-    notify('success', 'Regenerated', `Updated draft for ${classLabel(activeDraft.classId)}.`);
+    notify('success', 'Made again', classLabel(activeDraft.classId));
   };
 
   const activeDraft = drafts?.find((d) => d.classId === activeDraftClassId) || drafts?.[0] || null;
@@ -526,7 +490,7 @@ export function TimetableAutoBuilder(p: Props) {
     const warnings: string[] = [];
     if (sourceLesson.teacher_id && hasTeacherClashAt(sourceLesson.teacher_id, toDay, toPeriod, periods, activeBusy)) {
       warnings.push(
-        `${teacherName(sourceLesson.teacher_id)} is already teaching another class on ${DAY_SHORT[toDay]} P${toPeriod}.`
+        `${teacherName(sourceLesson.teacher_id)} already teaches another class at that time on ${DAY_SHORT[toDay]}.`
       );
     }
     if (
@@ -534,7 +498,7 @@ export function TimetableAutoBuilder(p: Props) {
       hasTeacherClashAt(targetLesson.teacher_id, from.day, from.period, periods, activeBusy)
     ) {
       warnings.push(
-        `${teacherName(targetLesson.teacher_id)} is already teaching another class on ${DAY_SHORT[from.day]} P${from.period}.`
+        `${teacherName(targetLesson.teacher_id)} already teaches another class at that time on ${DAY_SHORT[from.day]}.`
       );
     }
 
@@ -593,7 +557,7 @@ export function TimetableAutoBuilder(p: Props) {
       const tips = await fetchTimetableAiSuggestions(p.schoolId, summary);
       setAiTips(tips);
     } catch (err) {
-      notify('error', 'AI suggestions unavailable', err instanceof Error ? err.message : undefined);
+      notify('error', 'AI cannot help right now', err instanceof Error ? err.message : undefined);
     } finally {
       setAiLoading(false);
     }
@@ -626,8 +590,6 @@ export function TimetableAutoBuilder(p: Props) {
   const plannerResult = useMemo(() => analysePlan(plannerInput), [plannerInput]);
   const blockerCount = plannerResult.findings.filter((f) => f.severity === 'blocker').length;
   const warningCount = plannerResult.findings.filter((f) => f.severity === 'warning').length;
-  const unassignedCount = plannerResult.findings.find((f) => f.id === 'no-teacher')?.unassignedItems?.length || 0;
-  const overloadedCount = plannerResult.teacherLoads.filter((t) => t.load > t.limit).length;
 
   const applyFixes = (fixes: PlannerFix[], key: string) => {
     setLastAiFixUndo({ plansByClass, teacherMax, appliedKeys });
@@ -676,10 +638,10 @@ export function TimetableAutoBuilder(p: Props) {
       parts.push(`${current.perWeek} to ${a.per_week} lessons a week`);
     }
     if (typeof a.teacher_id === 'string' && current && a.teacher_id !== current.teacher_id) {
-      parts.push(`reassign to ${teacherName(a.teacher_id)}`);
+      parts.push(`give to ${teacherName(a.teacher_id)}`);
     }
-    if (typeof a.morning === 'boolean') parts.push(a.morning ? 'prefer mornings' : 'no morning preference');
-    if (typeof a.double === 'boolean') parts.push(a.double ? 'double period' : 'single periods');
+    if (typeof a.morning === 'boolean') parts.push(a.morning ? 'in the morning' : 'any time of day');
+    if (typeof a.double === 'boolean') parts.push(a.double ? 'two lessons together' : 'one lesson at a time');
     return parts.join(', ') || 'No change needed';
   };
 
@@ -764,8 +726,8 @@ export function TimetableAutoBuilder(p: Props) {
       if (bundle.appliedCount === 0) {
         notify(
           'info',
-          'No automatic changes available',
-          result.notes[0] || result.summary || 'Try adjusting teacher assignments or daily limits manually.'
+          'AI found nothing to change',
+          result.notes[0] || result.summary || 'Try another teacher, or allow more lessons a day.'
         );
         return;
       }
@@ -788,24 +750,24 @@ export function TimetableAutoBuilder(p: Props) {
           : prevUnplaced;
         notify(
           'success',
-          `Applied ${bundle.appliedCount} AI fix${bundle.appliedCount === 1 ? '' : 'es'} & rebuilt`,
+          `${bundle.appliedCount} thing${bundle.appliedCount === 1 ? '' : 's'} changed, and made again`,
           nextUnplaced < prevUnplaced
-            ? `Unplaced lessons dropped from ${prevUnplaced} to ${nextUnplaced}.`
+            ? `${nextUnplaced} did not fit, it was ${prevUnplaced}.`
             : nextUnplaced === 0
-            ? 'All lessons now fit cleanly.'
-            : `${nextUnplaced} lesson${nextUnplaced === 1 ? '' : 's'} still unplaced.`
+            ? 'Every lesson fits.'
+            : `${nextUnplaced} lesson${nextUnplaced === 1 ? ' does' : 's do'} not fit yet.`
         );
       } else {
         notify(
           'success',
-          `Applied ${bundle.appliedCount} AI fix${bundle.appliedCount === 1 ? '' : 'es'}`,
-          result.summary || 'Review the updated plan checks below.'
+          `${bundle.appliedCount} thing${bundle.appliedCount === 1 ? '' : 's'} changed`,
+          result.summary || 'Look at the list below.'
         );
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'AI fix is unavailable right now.';
+      const msg = err instanceof Error ? err.message : 'Please try again later.';
       setAiPlanError(msg);
-      notify('error', 'AI fix unavailable', msg);
+      notify('error', 'AI cannot help right now', msg);
     } finally {
       setAiFixing(false);
     }
@@ -821,7 +783,7 @@ export function TimetableAutoBuilder(p: Props) {
     }
     setLastAiFixUndo(null);
     setAiPlan(null);
-    notify('info', 'AI fixes undone', 'Restored your previous timetable plan.');
+    notify('info', 'Changed back');
   };
 
   const selectedLesson: DraftLesson | undefined =
@@ -842,8 +804,8 @@ export function TimetableAutoBuilder(p: Props) {
           setActiveDraftClassId(d.classId);
           notify(
             'error',
-            'Teacher clash found',
-            `${teacherName(clash.teacher_id)} is double-booked on ${DAY_SHORT[clash.day]} P${clash.period} in ${classLabel(d.classId)}. Move or remove that lesson first.`
+            'A teacher is in two places',
+            `${teacherName(clash.teacher_id)} has another class at the same time on ${DAY_SHORT[clash.day]} as ${classLabel(d.classId)}. Move or remove that lesson first.`
           );
           return;
         }
@@ -910,13 +872,13 @@ export function TimetableAutoBuilder(p: Props) {
 
       notify(
         'success',
-        status === 'published' ? 'Timetables approved & published' : 'Draft timetables saved',
-        `${totalLessons} lessons saved across ${nonEmptyDrafts.length} class${nonEmptyDrafts.length === 1 ? '' : 'es'}.`
+        status === 'published' ? 'Timetables shared' : 'Saved, not shared yet',
+        `${totalLessons} lessons for ${nonEmptyDrafts.length} class${nonEmptyDrafts.length === 1 ? '' : 'es'}.`
       );
       p.onPublished();
       p.onClose();
     } catch (err) {
-      notify('error', status === 'published' ? 'Could not publish' : 'Could not save draft', err instanceof Error ? err.message : undefined);
+      notify('error', status === 'published' ? 'Could not share the timetables' : 'Could not save', err instanceof Error ? err.message : undefined);
     } finally {
       setSavingMode(null);
     }
@@ -926,664 +888,420 @@ export function TimetableAutoBuilder(p: Props) {
     ? drafts.reduce((sum, d) => sum + Object.values(d.unplaced).reduce((a, b) => a + b, 0), 0)
     : 0;
 
-  const field = 'mt-1 block min-h-[38px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs';
-  const btn = 'min-h-[40px] rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50';
-  const primary = 'min-h-[40px] rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50';
+  // Each step starts from its top, not from where the last one was left.
+  const topRef = useRef<HTMLDivElement>(null);
+  useEffect(() => topRef.current?.scrollIntoView({ block: 'start' }), [step]);
+
+  const stepIndex = STEPS.findIndex((s) => s.id === step);
+  const countLessons = (n: number) => `${n} lesson${n === 1 ? '' : 's'}`;
+  const hasLessons = Boolean(drafts?.some((d) => d.lessons.length > 0));
+  const classPicker = (value: string, onChange: (id: string) => void, options: Array<{ id: string; label: string }>) => (
+    <label className="label block">
+      Class
+      <select value={value} onChange={(e) => onChange(e.target.value)} className="field mt-1.5 w-full">
+        {options.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const undoButton = (rebuildDrafts: boolean) =>
+    lastAiFixUndo && (
+      <button type="button" disabled={aiFixing} onClick={() => handleUndoAiFixes({ rebuildDrafts })} className="btn-plain">
+        <Undo2 className="h-5 w-5" />
+        Undo
+      </button>
+    );
+  const fixButton = (rebuildDrafts: boolean) => (
+    <button
+      type="button"
+      disabled={aiFixing || totalAcrossTargets === 0}
+      onClick={() => void handleAiOneTapFix({ rebuildDrafts })}
+      className="btn-plain"
+    >
+      <Sparkles className="h-5 w-5" />
+      {aiFixing ? 'Fixing, please wait' : 'Fix with AI'}
+    </button>
+  );
 
   return (
     <Modal
       open={p.open}
       onClose={p.onClose}
-      title={scope === 'all' ? 'Generate All Timetables' : 'Timetable builder'}
-      subtitle={
-        scope === 'all'
-          ? `Building drafts for all ${targetClasses.length} classes`
-          : scope === 'missing'
-          ? `${targetClasses.length} classes without a timetable`
-          : p.className
-      }
+      title={STEPS[stepIndex].label}
+      subtitle={`Step ${stepIndex + 1} of ${STEPS.length}, ${
+        scope === 'single' ? p.className : `${targetClasses.length} class${targetClasses.length === 1 ? '' : 'es'}`
+      }`}
       size="xl"
     >
-      {/* 3-step indicator */}
-      <div className="mb-4 flex gap-1 rounded-lg bg-slate-100 p-1">
-        {STEPS.map((s) => {
-          const disabled = s.id === 'review' && !drafts;
-          return (
-            <button
-              key={s.id}
-              type="button"
-              disabled={disabled}
-              onClick={() => setStep(s.id)}
-              className={`min-h-[36px] flex-1 rounded-md px-2 text-xs font-semibold transition disabled:opacity-45 ${
-                step === s.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {s.label}
-            </button>
-          );
-        })}
+      <div ref={topRef} className="mb-6 scroll-mt-6">
+        <Meter value={stepIndex + 1} max={STEPS.length} label="Steps done" />
       </div>
 
       {step === 'day' && (
-        <div className="space-y-4 text-xs">
+        <div className="space-y-7">
           {allClasses.length > 0 && (
-            <fieldset className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
-              <legend className="px-1 font-semibold text-slate-800">Which classes?</legend>
-              <div className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5">
-                  <input
-                    type="radio"
-                    name="tt-scope"
-                    checked={scope === 'all'}
-                    onChange={() => {
-                      setScope('all');
-                      if (allClasses[0]) setActivePlanClassId(allClasses[0].id);
-                    }}
-                  />
-                  <span className="font-medium text-slate-800">All classes ({allClasses.length})</span>
-                </label>
-                {missingClasses.length > 0 && (
-                  <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5">
-                    <input
-                      type="radio"
-                      name="tt-scope"
-                      checked={scope === 'missing'}
-                      onChange={() => {
-                        setScope('missing');
-                        setActivePlanClassId(missingClasses[0].id);
-                      }}
-                    />
-                    <span className="font-medium text-slate-800">
-                      Missing only ({missingClasses.length})
-                    </span>
-                  </label>
-                )}
-                <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5">
-                  <input
-                    type="radio"
-                    name="tt-scope"
-                    checked={scope === 'single'}
-                    onChange={() => {
-                      setScope('single');
-                      setActivePlanClassId(p.classId);
-                    }}
-                  />
-                  <span className="font-medium text-slate-800">This class ({p.className})</span>
-                </label>
+            <fieldset>
+              <legend className="text-lg font-bold">Make timetables for</legend>
+              <div className="mt-2 divide-y divide-slate-200">
+                {(
+                  [
+                    ['all', `All ${allClasses.length} classes`, allClasses[0]?.id, true],
+                    ['missing', `The ${missingClasses.length} with no timetable yet`, missingClasses[0]?.id, missingClasses.length > 0],
+                    ['single', `Only ${p.className}`, p.classId, true],
+                  ] as Array<[Scope, string, string | undefined, boolean]>
+                )
+                  .filter(([, , , show]) => show)
+                  .map(([id, label, firstId]) => (
+                    <label key={id} className="flex min-h-[52px] cursor-pointer items-center gap-3">
+                      <input
+                        type="radio"
+                        name="tt-scope"
+                        checked={scope === id}
+                        onChange={() => {
+                          setScope(id);
+                          if (firstId) setActivePlanClassId(firstId);
+                        }}
+                        className="h-5 w-5 accent-brand"
+                      />
+                      <span className="font-semibold">{label}</span>
+                    </label>
+                  ))}
               </div>
             </fieldset>
           )}
 
-          {/* School days */}
-          <div className="rounded-lg border border-slate-200 p-3">
-            <p className="font-semibold text-slate-800">School days</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {ALL_WEEK_DAYS.map((d) => {
-                const checked = activeDays.includes(d.day);
-                return (
-                  <button
-                    key={d.day}
-                    type="button"
-                    onClick={() => toggleDay(d.day)}
-                    className={`min-h-[34px] rounded-lg border px-3 font-semibold transition ${
-                      checked
-                        ? 'border-brand bg-brand text-white'
-                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    {d.short}
-                  </button>
-                );
-              })}
+          <section>
+            <h3 className="mb-3 text-lg font-bold">School days</h3>
+            <DayPicker label="School days" days={activeDays} onChange={(days) => change({ days })} />
+          </section>
+
+          <section>
+            <h3 className="mb-3 text-lg font-bold">Lessons</h3>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3">
+              <label className="label">
+                First lesson
+                <input
+                  type="time"
+                  className="field mt-1.5 w-full"
+                  value={schedule.start}
+                  onChange={(e) => e.target.value && change({ start: e.target.value })}
+                />
+              </label>
+              <label className="label">
+                Minutes each
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  className="field mt-1.5 w-full"
+                  value={schedule.length}
+                  onChange={(e) => change({ length: num(e.target.value, 15, 120) })}
+                />
+              </label>
+              <label className="label">
+                Lessons a day
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  className="field mt-1.5 w-full"
+                  value={schedule.count}
+                  onChange={(e) =>
+                    change({ count: num(e.target.value, 1, 12), fridayCount: Math.min(schedule.fridayCount, num(e.target.value, 1, 12)) })
+                  }
+                />
+              </label>
+              <label className="label">
+                On Friday
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  className="field mt-1.5 w-full"
+                  value={schedule.fridayCount}
+                  onChange={(e) => change({ fridayCount: num(e.target.value, 1, schedule.count) })}
+                />
+              </label>
+              <label className="label col-span-2 sm:col-span-1">
+                Most a teacher can teach in a day
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  className="field mt-1.5 w-full"
+                  value={teacherMax}
+                  onChange={(e) => setTeacherMax(Math.max(0, Number(e.target.value) || 0))}
+                />
+              </label>
             </div>
-          </div>
+            <p className="mt-3 text-sm text-slate-600">
+              That is {countLessons(capacity)} a week. The last one ends at {periods[periods.length - 1]?.end}.
+            </p>
+          </section>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-            <label className="font-medium text-slate-700">
-              First lesson starts
-              <input
-                type="time"
-                className={field}
-                value={schedule.start}
-                onChange={(e) => e.target.value && change({ start: e.target.value })}
-              />
-            </label>
-            <label className="font-medium text-slate-700">
-              Period length (min)
-              <input
-                type="number"
-                className={field}
-                value={schedule.length}
-                onChange={(e) => change({ length: num(e.target.value, 15, 120) })}
-              />
-            </label>
-            <label className="font-medium text-slate-700">
-              Periods per day
-              <input
-                type="number"
-                className={field}
-                value={schedule.count}
-                onChange={(e) =>
-                  change({ count: num(e.target.value, 1, 12), fridayCount: Math.min(schedule.fridayCount, num(e.target.value, 1, 12)) })
-                }
-              />
-            </label>
-            <label className="font-medium text-slate-700">
-              Friday periods
-              <input
-                type="number"
-                className={field}
-                value={schedule.fridayCount}
-                onChange={(e) => change({ fridayCount: num(e.target.value, 1, schedule.count) })}
-              />
-            </label>
-            <label className="font-medium text-slate-700">
-              Teacher max / day
-              <input
-                type="number"
-                className={field}
-                value={teacherMax}
-                onChange={(e) => setTeacherMax(Math.max(0, Number(e.target.value) || 0))}
-              />
-            </label>
-          </div>
+          <section>
+            <h3 className="text-lg font-bold">Assembly and breaks</h3>
+            <p className="mb-3 text-sm text-slate-600">Times with no lesson.</p>
+            <BreaksEditor slots={schedule.fixedSlots} schoolDays={activeDays} onChange={(fixedSlots) => change({ fixedSlots })} />
+          </section>
 
-          {/* Fixed non-teaching slots */}
-          <div className="rounded-lg border border-slate-200 p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="font-semibold text-slate-800">Fixed non-teaching slots (Devotion, Break / Lunch)</p>
-                <p className="text-[11px] text-slate-500">
-                  Shown chronologically on every class, teacher, and parent timetable.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={addFixedSlot}
-                className="font-semibold text-brand hover:underline"
-              >
-                + Add fixed slot
-              </button>
-            </div>
-            <div className="mt-2.5 space-y-2">
-              {schedule.fixedSlots.map((slot) => (
-                <div key={slot.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-100 bg-slate-50 p-2">
-                  <input
-                    type="text"
-                    value={slot.name}
-                    onChange={(e) => updateFixedSlot(slot.id, { name: e.target.value })}
-                    placeholder="Slot name"
-                    className="min-h-[34px] w-36 rounded-md border border-slate-200 bg-white px-2 text-xs font-medium"
-                  />
-                  <input
-                    type="time"
-                    value={slot.start}
-                    onChange={(e) => updateFixedSlot(slot.id, { start: e.target.value })}
-                    className="min-h-[34px] rounded-md border border-slate-200 bg-white px-2 text-xs"
-                  />
-                  <span className="text-slate-400">to</span>
-                  <input
-                    type="time"
-                    value={slot.end}
-                    onChange={(e) => updateFixedSlot(slot.id, { end: e.target.value })}
-                    className="min-h-[34px] rounded-md border border-slate-200 bg-white px-2 text-xs"
-                  />
-                  <div className="flex flex-wrap gap-1">
-                    {ALL_WEEK_DAYS.map((d) => {
-                      const on = slot.days.includes(d.day);
-                      return (
-                        <button
-                          key={d.day}
-                          type="button"
-                          onClick={() => toggleFixedSlotDay(slot.id, d.day)}
-                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
-                            on
-                              ? 'border-brand/40 bg-brand/10 text-brand'
-                              : 'border-slate-200 bg-white text-slate-400'
-                          }`}
-                        >
-                          {d.short[0]}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => removeFixedSlot(slot.id)}
-                    aria-label={`Remove ${slot.name}`}
-                    className="ml-auto rounded p-1 text-red-600 hover:bg-red-50"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <p className="text-slate-500">
-            {capacity} teaching periods available per week · Last period ends {periods[periods.length - 1]?.end}
-          </p>
-
-          <div className="flex justify-end border-t border-slate-200 pt-3">
-            <button type="button" className={primary} onClick={() => setStep('subjects')}>
-              Next: Subjects
-            </button>
-          </div>
+          <button type="button" className="btn-main w-full" onClick={() => setStep('subjects')}>
+            Next
+          </button>
         </div>
       )}
 
       {step === 'subjects' && (
-        <div className="space-y-3 text-xs">
-          {targetClasses.length > 1 && (
-            <div className="flex gap-1 overflow-x-auto pb-1">
-              {targetClasses.map((c) => {
-                const count = classTotal(c.id);
-                const over = count > capacity;
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => setActivePlanClassId(c.id)}
-                    className={`min-h-[34px] whitespace-nowrap rounded-lg border px-3 text-xs font-semibold ${
-                      currentPlanClassId === c.id
-                        ? 'border-brand bg-brand/5 text-brand'
-                        : over
-                        ? 'border-red-300 bg-red-50 text-red-700'
-                        : 'border-slate-200 bg-white text-slate-600'
-                    }`}
-                  >
-                    {c.name} {c.arm} ({count}/{capacity})
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          <div
-            role="status"
-            className={`rounded-lg border px-3 py-2 font-medium ${
-              blockerCount
-                ? 'border-red-200 bg-red-50 text-red-800'
-                : warningCount
-                ? 'border-amber-200 bg-amber-50 text-amber-800'
-                : 'border-emerald-200 bg-emerald-50 text-emerald-800'
-            }`}
-          >
-            {blockerCount || warningCount
-              ? plannerResult.findings
-                  .filter((f) => f.severity === 'blocker' || f.severity === 'warning')
-                  .slice(0, 3)
-                  .map((f) => <p key={f.id}>{f.message}</p>)
-              : 'No problems found in your plan so far.'}
+        <div className="space-y-5">
+          {targetClasses.length > 1 &&
+            classPicker(
+              currentPlanClassId,
+              setActivePlanClassId,
+              targetClasses.map((c) => ({
+                id: c.id,
+                label: `${classLabel(c.id)}, ${classTotal(c.id)} of ${capacity}${classTotal(c.id) > capacity ? ', too many' : ''}`,
+              }))
+            )}
+          <div>
+            <p className="mb-2">
+              <strong className="text-lg">{activeTotal}</strong> of {capacity} lessons used
+              {activeTotal > capacity && <strong className="text-red-700">. Take away {activeTotal - capacity}.</strong>}
+            </p>
+            <Meter value={activeTotal} max={capacity} label="Lessons used" />
           </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => applySuggestedForClasses([currentPlanClassId])}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-brand/30 bg-brand/5 px-3 font-semibold text-brand hover:bg-brand/10"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Suggest for this class</span>
+          <div className="flex flex-wrap gap-3">
+            <button type="button" onClick={() => applySuggestedForClasses([currentPlanClassId])} className="btn-plain">
+              <Sparkles className="h-5 w-5" />
+              Fill in for me
+            </button>
+            {targetClasses.length > 1 && (
+              <button type="button" onClick={() => applySuggestedForClasses(targetClasses.map((c) => c.id))} className="btn-plain">
+                Fill in every class
               </button>
-              {targetClasses.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => applySuggestedForClasses(targetClasses.map((c) => c.id))}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  Suggest for all {targetClasses.length} classes
-                </button>
-              )}
-            </div>
-            <label className="flex items-center gap-2 text-slate-700">
-              <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
-              Show all subjects
-            </label>
+            )}
           </div>
 
-          <div className="max-h-[42vh] space-y-2.5 overflow-y-auto pr-1">
+          <ul className="divide-y divide-slate-200 border-y border-slate-200">
             {visibleSubjects.map((s) => {
-              const row = rows[s.id] || {
-                perWeek: 0,
-                teacher_id: '',
-                heavy: isHeavySubjectName(s.name),
-              };
-              const defaultTeacher = p.links.find(
-                (l) => l.class_id === currentPlanClassId && l.subject_id === s.id
-              )?.teacher_id;
+              const row = rows[s.id] || { perWeek: 0, teacher_id: '', heavy: isHeavySubjectName(s.name) };
+              const defaultTeacher = p.links.find((l) => l.class_id === currentPlanClassId && l.subject_id === s.id)?.teacher_id;
               const selectedTeacher = row.teacher_id || defaultTeacher || '';
+              const setThis = (patch: Partial<Row>) => setRow(currentPlanClassId, s.id, { teacher_id: selectedTeacher, ...patch });
               return (
-                <div key={s.id} className="rounded-lg border border-slate-200 bg-white p-2.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="min-w-[120px] flex-1 truncate font-semibold text-slate-800">{s.name}</span>
-                    <div className="inline-flex items-center rounded-lg border border-slate-200">
+                <li key={s.id} className="space-y-2 py-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="min-w-0 font-bold">{s.name}</p>
+                    <div className="flex shrink-0 items-center rounded-xl border border-slate-400 bg-white">
                       <button
                         type="button"
-                        aria-label={`Decrease ${s.name} periods`}
-                        onClick={() =>
-                          setRow(currentPlanClassId, s.id, {
-                            perWeek: Math.max(0, row.perWeek - 1),
-                            teacher_id: selectedTeacher,
-                          })
-                        }
-                        className="flex h-9 w-9 items-center justify-center text-slate-600 hover:bg-slate-50"
+                        aria-label={`Fewer ${s.name} lessons`}
+                        onClick={() => setThis({ perWeek: Math.max(0, row.perWeek - 1) })}
+                        className="flex h-11 w-11 items-center justify-center rounded-l-xl hover:bg-slate-50"
                       >
-                        <Minus className="h-3.5 w-3.5" />
+                        <Minus className="h-5 w-5" />
                       </button>
-                      <span className="w-8 text-center font-semibold text-slate-900 tabular-nums">{row.perWeek}</span>
+                      <span className="w-8 text-center text-lg font-bold tabular-nums">{row.perWeek}</span>
                       <button
                         type="button"
-                        aria-label={`Increase ${s.name} periods`}
-                        onClick={() =>
-                          setRow(currentPlanClassId, s.id, {
-                            perWeek: Math.min(10, row.perWeek + 1),
-                            teacher_id: selectedTeacher,
-                          })
-                        }
-                        className="flex h-9 w-9 items-center justify-center text-slate-600 hover:bg-slate-50"
+                        aria-label={`More ${s.name} lessons`}
+                        onClick={() => setThis({ perWeek: Math.min(10, row.perWeek + 1) })}
+                        className="flex h-11 w-11 items-center justify-center rounded-r-xl hover:bg-slate-50"
                       >
-                        <Plus className="h-3.5 w-3.5" />
+                        <Plus className="h-5 w-5" />
                       </button>
                     </div>
-                    <select
-                      aria-label={`${s.name} teacher`}
-                      value={selectedTeacher}
-                      onChange={(e) => {
-                        manualTeacherKeysRef.current.add(`${currentPlanClassId}|${s.id}`);
-                        setRow(currentPlanClassId, s.id, { teacher_id: e.target.value });
-                      }}
-                      className="min-h-[38px] min-w-[150px] flex-1 rounded-lg border border-slate-200 bg-white px-2 sm:flex-initial"
-                    >
-                      <option value="">No teacher</option>
-                      {teachersFor(p.teachers, p.links, currentPlanClassId, s.id).map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.first_name} {t.last_name}
-                        </option>
-                      ))}
-                    </select>
                   </div>
-                  <div className="mt-2 flex flex-wrap gap-4 text-slate-500">
-                    <label className="flex items-center gap-1.5">
-                      <input
-                        type="checkbox"
-                        checked={!!row.double}
-                        onChange={(e) =>
-                          setRow(currentPlanClassId, s.id, { double: e.target.checked, teacher_id: selectedTeacher })
-                        }
-                      />
-                      Double period
-                    </label>
-                    <label className="flex items-center gap-1.5">
-                      <input
-                        type="checkbox"
-                        checked={!!row.morning}
-                        onChange={(e) =>
-                          setRow(currentPlanClassId, s.id, { morning: e.target.checked, teacher_id: selectedTeacher })
-                        }
-                      />
-                      Prefer mornings
-                    </label>
-                    <label className="flex items-center gap-1.5">
-                      <input
-                        type="checkbox"
-                        checked={row.heavy ?? isHeavySubjectName(s.name)}
-                        onChange={(e) =>
-                          setRow(currentPlanClassId, s.id, { heavy: e.target.checked, teacher_id: selectedTeacher })
-                        }
-                      />
-                      Heavy subject (avoid last period)
-                    </label>
+                  <select
+                    aria-label={`${s.name} teacher`}
+                    value={selectedTeacher}
+                    onChange={(e) => {
+                      manualTeacherKeysRef.current.add(`${currentPlanClassId}|${s.id}`);
+                      setRow(currentPlanClassId, s.id, { teacher_id: e.target.value });
+                    }}
+                    className="field w-full"
+                  >
+                    <option value="">No teacher</option>
+                    {teachersFor(p.teachers, p.links, currentPlanClassId, s.id).map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.first_name} {t.last_name}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex flex-wrap gap-x-5">
+                    {(
+                      [
+                        ['Two lessons together', !!row.double, 'double'],
+                        ['In the morning', !!row.morning, 'morning'],
+                        ['Not last in the day', row.heavy ?? isHeavySubjectName(s.name), 'heavy'],
+                      ] as Array<[string, boolean, 'double' | 'morning' | 'heavy']>
+                    ).map(([label, on, key]) => (
+                      <label key={key} className="flex min-h-[44px] items-center gap-2 text-sm">
+                        <input type="checkbox" checked={on} onChange={(e) => setThis({ [key]: e.target.checked })} className="h-5 w-5 accent-brand" />
+                        {label}
+                      </label>
+                    ))}
                   </div>
-                </div>
+                </li>
               );
             })}
+          </ul>
+
+          <div>
+            <label className="flex min-h-[44px] items-center gap-2.5">
+              <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} className="h-5 w-5 accent-brand" />
+              Show subjects this class does not take
+            </label>
+            {scope === 'single' && (
+              <label className="flex min-h-[44px] items-center gap-2.5">
+                <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} className="h-5 w-5 accent-brand" />
+                Keep the lessons already there and fill only the gaps
+              </label>
+            )}
           </div>
 
-          {scope === 'single' && (
-            <label className="flex items-center gap-2 text-slate-700">
-              <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />
-              Keep existing lessons and only fill empty periods
-            </label>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className={`font-medium tabular-nums ${activeTotal > capacity || anyOverCapacity ? 'text-red-700' : 'text-slate-600'}`}>
-                {activeTotal} of {capacity} periods
-                {targetClasses.length > 1 ? ` (${totalAcrossTargets} across ${targetClasses.length} classes)` : ''}
-              </span>
-              {totalAcrossTargets > 0 && (
-                <span
-                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold ${
-                    overloadedCount > 0 || anyOverCapacity
-                      ? 'bg-red-50 text-red-700'
-                      : unassignedCount > 0
-                        ? 'bg-amber-50 text-amber-800'
-                        : 'bg-emerald-50 text-emerald-700'
-                  }`}
-                >
-                  {overloadedCount > 0
-                    ? `${overloadedCount} teacher${overloadedCount === 1 ? '' : 's'} overloaded`
-                    : anyOverCapacity
-                      ? 'Class over capacity'
-                      : unassignedCount > 0
-                        ? `${unassignedCount} missing teacher${unassignedCount === 1 ? '' : 's'}`
-                        : 'Live check: ready'}
-                </span>
-              )}
-            </div>
-            <div className="flex gap-2">
-              <button type="button" className={btn} onClick={() => setStep('day')}>
-                Back
-              </button>
-              <button
-                type="button"
-                className={primary}
-                disabled={totalAcrossTargets === 0 || anyOverCapacity}
-                onClick={() => setStep('plan')}
-              >
-                Review &amp; fix
-              </button>
-            </div>
+          {anyOverCapacity && <p className="font-semibold text-red-700">A class has more lessons than the week can hold. Take some away first.</p>}
+          <div className="flex gap-3">
+            <button type="button" className="btn-plain" onClick={() => setStep('day')}>
+              Back
+            </button>
+            <button
+              type="button"
+              className="btn-main flex-1"
+              disabled={totalAcrossTargets === 0 || anyOverCapacity}
+              onClick={() => setStep('plan')}
+            >
+              Next
+            </button>
           </div>
         </div>
       )}
 
       {step === 'plan' && (
-        <div className="space-y-3 text-xs">
+        <div className="space-y-7">
           <div
-            className={`flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-3 ${
-              blockerCount > 0
-                ? 'border-red-200 bg-red-50 text-red-900'
-                : warningCount > 0
-                ? 'border-amber-200 bg-amber-50 text-amber-950'
-                : 'border-emerald-200 bg-emerald-50 text-emerald-950'
+            className={`rounded-xl p-4 ${
+              blockerCount > 0 ? 'bg-red-50 text-red-900' : warningCount > 0 ? 'bg-amber-50 text-amber-950' : 'bg-emerald-50 text-emerald-950'
             }`}
           >
-            <div className="flex min-w-0 items-start gap-2.5">
-              {blockerCount > 0 || warningCount > 0 ? (
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              ) : (
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-              )}
-              <div>
-                <p className="font-semibold">
-                  {blockerCount > 0
-                    ? `${blockerCount} problem${blockerCount === 1 ? '' : 's'} will leave lessons unplaced`
-                    : warningCount > 0
-                    ? `${warningCount} thing${warningCount === 1 ? '' : 's'} to look at before you generate`
-                    : 'This plan is ready to generate'}
-                </p>
-                <p className="mt-0.5 opacity-90">
-                  Checks and workloads update live as you apply fixes below.
-                </p>
+            <p className="text-lg font-bold">
+              {blockerCount > 0
+                ? `${blockerCount} problem${blockerCount === 1 ? '' : 's'} to fix first`
+                : warningCount > 0
+                ? `${warningCount} thing${warningCount === 1 ? '' : 's'} to look at`
+                : 'No problems found'}
+            </p>
+            <p>
+              {blockerCount > 0
+                ? 'If you carry on, some lessons will not fit.'
+                : warningCount > 0
+                ? 'You can fix them here, or carry on.'
+                : `${countLessons(totalAcrossTargets)} ready to place.`}
+            </p>
+            {(blockerCount > 0 || warningCount > 0 || lastAiFixUndo) && (
+              <div className="mt-3 flex flex-wrap gap-3">
+                {(blockerCount > 0 || warningCount > 0) && fixButton(false)}
+                {undoButton(false)}
               </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {lastAiFixUndo && (
-                <button
-                  type="button"
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-                  disabled={aiFixing}
-                  onClick={() => handleUndoAiFixes()}
-                >
-                  <Undo2 className="h-3.5 w-3.5" />
-                  <span>Undo</span>
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={aiFixing || totalAcrossTargets === 0}
-                onClick={() => void handleAiOneTapFix()}
-                className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-brand-hover disabled:opacity-60"
-              >
-                {aiFixing ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                <span>{aiFixing ? 'Fixing with AI...' : 'Fix with AI'}</span>
-              </button>
-            </div>
+            )}
           </div>
 
-          {aiPlanError && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-amber-950">
-              AI fix is unavailable right now ({aiPlanError}). Use the live instant fixes below to update your plan.
-            </div>
-          )}
+          {aiPlanError && <p className="text-amber-800">AI cannot help right now. You can still use the buttons below.</p>}
 
           {aiPlan && (aiPlan.summary || aiPlan.notes.length > 0 || validAdjustments.length > 0) && (
-            <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3.5 space-y-2">
-              <p className="inline-flex items-center gap-1.5 font-semibold text-blue-950">
-                <Sparkles className="h-3.5 w-3.5 text-brand" />
-                <span>Applied AI fix summary</span>
-              </p>
-              {aiPlan.summary && <p className="leading-relaxed text-slate-700">{aiPlan.summary}</p>}
-              {validAdjustments.length > 0 && (
-                <ul className="divide-y divide-blue-100 rounded-lg border border-blue-200 bg-white">
-                  {validAdjustments.map((a) => {
-                    const key = adjustmentKey(a);
-                    const done = appliedKeys.includes(key);
-                    return (
-                      <li key={key} className="flex items-start justify-between gap-3 px-3 py-2">
-                        <div className="min-w-0">
-                          <p className="font-semibold text-slate-900">
-                            {subjectName(a.subject_id)} · {classLabel(a.class_id)}
-                          </p>
-                          <p className="text-slate-700">{describeAdjustment(a)}</p>
-                          {a.reason && <p className="mt-0.5 text-slate-500">{a.reason}</p>}
-                        </div>
-                        {done ? (
-                          <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-emerald-700">
-                            <CheckCircle2 className="h-4 w-4" /> Applied
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            className="min-h-[32px] shrink-0 rounded-lg border border-brand/30 bg-blue-50 px-2.5 text-xs font-semibold text-brand hover:bg-blue-100"
-                            onClick={() => applyFixes([adjustmentToFix(a)], key)}
-                          >
-                            Apply
-                          </button>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              {aiPlan.notes.length > 0 && (
-                <ul className="space-y-1">
-                  {aiPlan.notes.map((n, i) => (
-                    <li key={i} className="flex items-start gap-2 text-slate-700">
-                      <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
-                      <span>{n}</span>
+            <section>
+              <h3 className="text-lg font-bold">What AI changed</h3>
+              {aiPlan.summary && <p className="mt-1 text-slate-600">{aiPlan.summary}</p>}
+              <ul className="mt-2 divide-y divide-slate-200">
+                {validAdjustments.map((a) => {
+                  const key = adjustmentKey(a);
+                  return (
+                    <li key={key} className="flex items-center justify-between gap-3 py-3">
+                      <div className="min-w-0">
+                        <p className="font-bold">
+                          {subjectName(a.subject_id)}, {classLabel(a.class_id)}
+                        </p>
+                        <p className="text-sm text-slate-600">{describeAdjustment(a)}</p>
+                        {a.reason && <p className="text-sm text-slate-600">{a.reason}</p>}
+                      </div>
+                      {appliedKeys.includes(key) ? (
+                        <span className="shrink-0 text-sm font-bold text-emerald-700">Done</span>
+                      ) : (
+                        <button type="button" className="btn-plain shrink-0" onClick={() => applyFixes([adjustmentToFix(a)], key)}>
+                          Use this
+                        </button>
+                      )}
                     </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+                  );
+                })}
+              </ul>
+              {aiPlan.notes.map((n, i) => (
+                <p key={i} className="mt-2 text-sm text-slate-600">
+                  {n}
+                </p>
+              ))}
+            </section>
           )}
 
           {plannerResult.findings.length > 0 && (
-            <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-              <p className="font-semibold text-slate-900">Checks on your plan</p>
-              <ul className="mt-2 divide-y divide-slate-100">
+            <section>
+              <h3 className="text-lg font-bold">To look at</h3>
+              <ul className="divide-y divide-slate-200">
                 {plannerResult.findings.map((f: PlanFinding) => {
-                  const key = `f:${f.id}`;
                   const hasDetails = Boolean(f.details && f.details.length > 0);
                   const isExpanded = Boolean(expandedFindings[f.id]);
-                  const canRaiseMax =
-                    typeof f.suggestedTeacherMax === 'number' && f.suggestedTeacherMax > teacherMax;
+                  const canRaiseMax = typeof f.suggestedTeacherMax === 'number' && f.suggestedTeacherMax > teacherMax;
                   return (
-                    <li key={f.id} className="py-2.5">
-                      <div className="flex flex-wrap items-start justify-between gap-2.5">
-                        <div className="flex min-w-0 flex-1 items-start gap-2">
-                          <span
-                            className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-                              f.severity === 'blocker' ? 'bg-red-500' : f.severity === 'warning' ? 'bg-amber-500' : 'bg-blue-400'
-                            }`}
-                            aria-label={f.severity}
-                          />
-                          <div className="min-w-0">
-                            <p className="text-slate-700">{f.message}</p>
-                            {hasDetails && (
-                              <button
-                                type="button"
-                                className="mt-1 text-[11px] font-medium text-brand hover:underline"
-                                aria-expanded={isExpanded}
-                                onClick={() =>
-                                  setExpandedFindings((prev) => ({ ...prev, [f.id]: !prev[f.id] }))
-                                }
-                              >
-                                {isExpanded
-                                  ? 'Hide details'
-                                  : `Show ${f.details!.length} detail${f.details!.length === 1 ? '' : 's'}`}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {canRaiseMax && (
-                            <button
-                              type="button"
-                              className="min-h-[34px] shrink-0 rounded-lg border border-brand/30 bg-blue-50 px-3 text-xs font-semibold text-brand hover:bg-blue-100"
-                              onClick={() => {
-                                setLastAiFixUndo({ plansByClass, teacherMax, appliedKeys });
-                                setTeacherMax(f.suggestedTeacherMax!);
-                              }}
-                            >
-                              Set max to {f.suggestedTeacherMax}/day
-                            </button>
-                          )}
-                          {f.fixes && f.fixes.length > 0 && (
-                            <button
-                              type="button"
-                              className="min-h-[34px] shrink-0 rounded-lg border border-brand/30 bg-blue-50 px-3 text-xs font-semibold text-brand hover:bg-blue-100"
-                              onClick={() => applyFixes(f.fixes || [], key)}
-                            >
-                              {f.fixLabel || 'Fix'}
-                            </button>
-                          )}
-                        </div>
+                    <li key={f.id} className="py-4">
+                      {f.severity !== 'tip' && (
+                        <p className={`text-sm font-bold ${f.severity === 'blocker' ? 'text-red-700' : 'text-amber-700'}`}>
+                          {f.severity === 'blocker' ? 'Fix this' : 'Check this'}
+                        </p>
+                      )}
+                      <p>{f.message}</p>
+                      <div className="mt-2 flex flex-wrap items-center gap-3">
+                        {canRaiseMax && (
+                          <button
+                            type="button"
+                            className="btn-plain"
+                            onClick={() => {
+                              setLastAiFixUndo({ plansByClass, teacherMax, appliedKeys });
+                              setTeacherMax(f.suggestedTeacherMax!);
+                            }}
+                          >
+                            Allow {f.suggestedTeacherMax} a day
+                          </button>
+                        )}
+                        {f.fixes && f.fixes.length > 0 && (
+                          <button type="button" className="btn-plain" onClick={() => applyFixes(f.fixes || [], `f:${f.id}`)}>
+                            {f.fixLabel || 'Fix'}
+                          </button>
+                        )}
+                        {hasDetails && (
+                          <button
+                            type="button"
+                            className={textLink}
+                            aria-expanded={isExpanded}
+                            onClick={() => setExpandedFindings((prev) => ({ ...prev, [f.id]: !prev[f.id] }))}
+                          >
+                            {isExpanded ? 'Hide' : `See ${f.details!.length === 1 ? 'which one' : `all ${f.details!.length}`}`}
+                          </button>
+                        )}
                       </div>
                       {hasDetails && isExpanded && f.unassignedItems && f.unassignedItems.length > 0 ? (
-                        <ul className="mt-2 ml-4 space-y-1.5">
+                        <ul className="mt-3 space-y-3">
                           {f.unassignedItems.map((item) => (
-                            <li
-                              key={`${item.classId}-${item.subjectId}`}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5"
-                            >
-                              <span className="font-medium text-slate-700">{item.label}</span>
+                            <li key={`${item.classId}-${item.subjectId}`} className="grid gap-1.5 sm:grid-cols-2 sm:items-center">
+                              <span className="font-semibold">{item.label}</span>
                               <select
-                                aria-label={`Assign teacher for ${item.label}`}
+                                aria-label={`Teacher for ${item.label}`}
                                 value=""
                                 onChange={(e) => {
                                   if (!e.target.value) return;
                                   manualTeacherKeysRef.current.add(`${item.classId}|${item.subjectId}`);
                                   setRow(item.classId, item.subjectId, { teacher_id: e.target.value });
                                 }}
-                                className="min-h-[32px] rounded-md border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-800"
+                                className="field w-full"
                               >
-                                <option value="">Assign teacher...</option>
+                                <option value="">Choose a teacher</option>
                                 {teachersFor(p.teachers, p.links, item.classId, item.subjectId).map((t) => (
                                   <option key={t.id} value={t.id}>
                                     {t.first_name} {t.last_name}
@@ -1594,14 +1312,9 @@ export function TimetableAutoBuilder(p: Props) {
                           ))}
                         </ul>
                       ) : hasDetails && isExpanded ? (
-                        <ul className="mt-2 ml-4 flex flex-wrap gap-1.5">
+                        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-600">
                           {f.details!.map((item, idx) => (
-                            <li
-                              key={`${f.id}-${idx}`}
-                              className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-700"
-                            >
-                              {item}
-                            </li>
+                            <li key={`${f.id}-${idx}`}>{item}</li>
                           ))}
                         </ul>
                       ) : null}
@@ -1609,241 +1322,137 @@ export function TimetableAutoBuilder(p: Props) {
                   );
                 })}
               </ul>
-            </div>
+            </section>
           )}
 
           {plannerResult.teacherLoads.length > 0 && (
-            <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <p className="font-semibold text-slate-900">
-                  Teacher workload (max {teacherMax}/day)
-                </p>
+            <section>
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-lg font-bold">How busy teachers will be</h3>
                 {plannerResult.teacherLoads.length > 6 && (
-                  <button
-                    type="button"
-                    className="text-[11px] font-semibold text-brand hover:underline"
-                    onClick={() => setShowAllTeachers((v) => !v)}
-                  >
-                    {showAllTeachers ? 'Show top 6' : `Show all ${plannerResult.teacherLoads.length}`}
+                  <button type="button" className={`${textLink} shrink-0`} onClick={() => setShowAllTeachers((v) => !v)}>
+                    {showAllTeachers ? 'Show fewer' : 'See all'}
                   </button>
                 )}
               </div>
-              <ul className="mt-2 space-y-2">
-                {(showAllTeachers ? plannerResult.teacherLoads : plannerResult.teacherLoads.slice(0, 6)).map((t) => {
-                  const pct = Math.min(100, Math.round((t.load / t.limit) * 100));
-                  return (
-                    <li key={t.teacherId}>
-                      <div className="flex items-center justify-between gap-2 text-slate-700">
-                        <span className="truncate">{t.name}</span>
-                        <span className={`shrink-0 tabular-nums ${t.load > t.limit ? 'font-semibold text-red-700' : ''}`}>
-                          {t.load} of {t.limit} lessons
-                        </span>
-                      </div>
-                      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100">
-                        <div
-                          className={`h-full rounded-full transition-all duration-300 ${t.load > t.limit ? 'bg-red-500' : pct >= 85 ? 'bg-amber-500' : 'bg-emerald-500'}`}
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </li>
-                  );
-                })}
+              <ul className="mt-2 space-y-4">
+                {(showAllTeachers ? plannerResult.teacherLoads : plannerResult.teacherLoads.slice(0, 6)).map((t) => (
+                  <li key={t.teacherId}>
+                    <div className="mb-1.5 flex items-baseline justify-between gap-3">
+                      <span className="min-w-0 truncate font-semibold">{t.name}</span>
+                      <span className={`shrink-0 text-sm tabular-nums ${t.load > t.limit ? 'font-bold text-red-700' : 'text-slate-600'}`}>
+                        {t.load} of {t.limit} a week{t.load > t.limit ? ', too many' : ''}
+                      </span>
+                    </div>
+                    <Meter value={t.load} max={t.limit} label={`${t.name}, lessons a week`} tone="brand" />
+                  </li>
+                ))}
               </ul>
-            </div>
+            </section>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
-            <span className="text-slate-500 tabular-nums">
-              {totalAcrossTargets} lessons across {targetClasses.length} class{targetClasses.length === 1 ? '' : 'es'}
-            </span>
-            <div className="flex gap-2">
-              <button type="button" className={btn} onClick={() => setStep('subjects')}>
-                Edit subjects
-              </button>
-              <button
-                type="button"
-                className={primary}
-                disabled={totalAcrossTargets === 0 || anyOverCapacity || aiFixing}
-                onClick={generate}
-              >
-                {blockerCount > 0
-                  ? 'Generate anyway'
-                  : targetClasses.length > 1
-                  ? 'Generate all drafts'
-                  : 'Generate timetable'}
-              </button>
-            </div>
+          <div className="flex gap-3">
+            <button type="button" className="btn-plain" onClick={() => setStep('subjects')}>
+              Back
+            </button>
+            <button
+              type="button"
+              className="btn-main flex-1"
+              disabled={totalAcrossTargets === 0 || anyOverCapacity || aiFixing}
+              onClick={generate}
+            >
+              {targetClasses.length > 1 ? 'Make the timetables' : 'Make the timetable'}
+            </button>
           </div>
         </div>
       )}
 
       {step === 'review' && activeDraft && (
-        <div className="space-y-3 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            {drafts && drafts.length > 1 ? (
-              <div className="flex max-w-full gap-1 overflow-x-auto pb-1">
-                {drafts.map((d) => {
-                  const missingCount = Object.values(d.unplaced).reduce((a, b) => a + b, 0);
-                  return (
-                    <button
-                      key={d.classId}
-                      type="button"
-                      onClick={() => {
-                        setActiveDraftClassId(d.classId);
-                        setSelectedCell(null);
-                        setClashWarning(null);
-                      }}
-                      className={`min-h-[34px] whitespace-nowrap rounded-lg border px-3 text-xs font-semibold ${
-                        activeDraft.classId === d.classId
-                          ? 'border-brand bg-brand/5 text-brand'
-                          : missingCount > 0
-                          ? 'border-amber-300 bg-amber-50 text-amber-800'
-                          : 'border-slate-200 bg-white text-slate-600'
-                      }`}
-                    >
-                      {classLabel(d.classId)} ({d.lessons.length}{missingCount > 0 ? ` · ${missingCount} unplaced` : ''})
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <span className="font-semibold text-slate-700">{classLabel(activeDraft.classId)}</span>
-            )}
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={regenerateActiveClass}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                <span>Regenerate class</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleAskAiTips}
-                disabled={aiLoading}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-brand/30 bg-brand/5 px-3 font-semibold text-brand hover:bg-brand/10 disabled:opacity-50"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>{aiLoading ? 'Checking...' : totalUnplaced > 0 ? 'AI conflict tips' : 'AI balance tips'}</span>
-              </button>
-            </div>
-          </div>
-
-          {aiTips && aiTips.length > 0 && (
-            <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-slate-800">
-              <p className="flex items-center gap-1.5 font-semibold text-blue-900">
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>AI scheduling suggestions</span>
-              </p>
-              <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[11px] leading-relaxed">
-                {aiTips.map((tip, i) => (
-                  <li key={i}>{tip}</li>
-                ))}
-              </ul>
-            </div>
+        <div className="space-y-5">
+          {drafts && drafts.length > 1 ? (
+            classPicker(
+              activeDraft.classId,
+              (id) => {
+                setActiveDraftClassId(id);
+                setSelectedCell(null);
+                setClashWarning(null);
+              },
+              drafts.map((d) => {
+                const missing = Object.values(d.unplaced).reduce((a, b) => a + b, 0);
+                return { id: d.classId, label: `${classLabel(d.classId)}${missing > 0 ? `, ${missing} did not fit` : ''}` };
+              })
+            )
+          ) : (
+            <p className="text-lg font-bold">{classLabel(activeDraft.classId)}</p>
           )}
 
           {activeDraft.unplacedDetails.length > 0 && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="font-semibold">Some lessons could not fit:</p>
-                <div className="flex flex-wrap items-center gap-2">
-                  {lastAiFixUndo && (
-                    <button
-                      type="button"
-                      disabled={aiFixing}
-                      onClick={() => handleUndoAiFixes({ rebuildDrafts: true })}
-                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 text-xs font-semibold text-amber-900 hover:bg-amber-100/60"
-                    >
-                      <Undo2 className="h-3.5 w-3.5" />
-                      <span>Undo</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={aiFixing}
-                    onClick={() => void handleAiOneTapFix({ rebuildDrafts: true })}
-                    className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-60"
-                  >
-                    {aiFixing ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                    <span>{aiFixing ? 'Fixing & rebuilding...' : 'Fix with AI'}</span>
-                  </button>
-                </div>
-              </div>
-              <ul className="mt-1.5 space-y-1">
+            <div className="rounded-xl bg-amber-50 p-4 text-amber-950">
+              <p className="font-bold">Some lessons did not fit</p>
+              <ul className="mt-1 space-y-2">
                 {activeDraft.unplacedDetails.map((d) => (
                   <li key={d.subject_id}>
-                    <span className="font-semibold">
-                      {subjectName(d.subject_id)} ({d.missing} of {d.requested} unplaced
-                      {d.teacher_id ? ` · ${teacherName(d.teacher_id)}` : ''}):
-                    </span>{' '}
+                    <strong>
+                      {subjectName(d.subject_id)}, {d.missing} of {d.requested}
+                      {d.teacher_id ? ` (${teacherName(d.teacher_id)})` : ''}.
+                    </strong>{' '}
                     {d.suggestion}
                   </li>
                 ))}
               </ul>
+              <div className="mt-3 flex flex-wrap gap-3">
+                {fixButton(true)}
+                {undoButton(true)}
+              </div>
             </div>
           )}
 
           {clashWarning && (
-            <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-amber-950">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-              <span>{clashWarning}</span>
-            </div>
+            <p role="alert" className="rounded-xl bg-amber-50 p-4 font-semibold text-amber-950">
+              {clashWarning}
+            </p>
           )}
 
           {selectedLesson ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-brand/30 bg-brand/5 px-3 py-2 text-slate-800">
-              <span>
-                Selected: <strong>{subjectName(selectedLesson.subject_id)}</strong> ({DAY_SHORT[selectedLesson.day]} P{selectedLesson.period}). Tap any cell to move or swap it.
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleRemoveSelected}
-                  className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 font-semibold text-red-700 hover:bg-red-50"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Remove</span>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-100 p-4">
+              <p>
+                Tap where <strong>{subjectName(selectedLesson.subject_id)}</strong> should go.
+              </p>
+              <div className="flex gap-3">
+                <button type="button" onClick={handleRemoveSelected} className="btn-plain btn-red">
+                  Remove
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedCell(null)}
-                  className="min-h-[32px] rounded-md border border-slate-200 bg-white px-2.5 font-semibold text-slate-700 hover:bg-slate-50"
-                >
+                <button type="button" onClick={() => setSelectedCell(null)} className="btn-plain">
                   Cancel
                 </button>
               </div>
             </div>
           ) : (
-            <p className="text-slate-600">Drag and drop lessons on desktop, or tap to move/swap on phone.</p>
+            <p className="text-slate-600">To move a lesson, tap it, then tap its new place.</p>
           )}
 
-          <div className="max-h-[46vh] overflow-auto rounded-lg border border-slate-200">
-            <table className="w-full min-w-[520px] text-[11px]">
-              <thead className="bg-slate-50">
-                <tr>
-                  <th className="w-20 p-1.5 text-left font-semibold text-slate-600">Period</th>
+          <div className="-mx-1 overflow-x-auto px-1">
+            <table className="w-full min-w-[620px] border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b-2 border-brand">
+                  <th className="w-14 py-2 pr-2 font-bold">Time</th>
                   {activeDays.map((d) => (
-                    <th key={d} className="p-1.5 text-left font-semibold text-slate-600">{DAY_SHORT[d]}</th>
+                    <th key={d} className="px-1 py-2 font-bold">
+                      {DAY_SHORT[d]}
+                    </th>
                   ))}
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-slate-200">
                 {periods.map((per) => (
-                  <tr key={per.index} className="border-t border-slate-100">
-                    <td className="p-1.5 font-medium text-slate-500">
-                      <div>P{per.index}</div>
-                      <div className="text-[10px] text-slate-400 tabular-nums">{per.start}</div>
-                    </td>
+                  <tr key={per.index}>
+                    <td className="py-2 pr-2 align-top font-bold tabular-nums">{per.start}</td>
                     {activeDays.map((dayNum) => {
                       const isOverFriday = dayNum === 5 && per.index > schedule.fridayCount;
                       const lesson = activeDraft.lessons.find((x) => x.day === dayNum && x.period === per.index);
                       const isSelected = selectedCell?.day === dayNum && selectedCell?.period === per.index;
                       const isDragOver = dragOverCell?.day === dayNum && dragOverCell?.period === per.index;
-                      const cellHasClash = lesson
-                        ? hasTeacherClashAt(lesson.teacher_id, dayNum, per.index, periods, activeBusy)
-                        : false;
+                      const cellHasClash = lesson ? hasTeacherClashAt(lesson.teacher_id, dayNum, per.index, periods, activeBusy) : false;
                       const targetBusyForSelected = Boolean(
                         selectedLesson &&
                           !isSelected &&
@@ -1851,35 +1460,23 @@ export function TimetableAutoBuilder(p: Props) {
                           hasTeacherClashAt(selectedLesson.teacher_id, dayNum, per.index, periods, activeBusy)
                       );
 
-                      if (isOverFriday && !lesson) {
-                        return (
-                          <td key={dayNum} className="bg-slate-50 p-1 text-center text-slate-300">
-                            —
-                          </td>
-                        );
-                      }
+                      if (isOverFriday && !lesson) return <td key={dayNum} className="p-1" />;
 
                       return (
                         <td
                           key={dayNum}
-                          className="p-1"
+                          className="p-1 align-top"
                           onDragOver={(e) => {
                             if (!draggingCell) return;
                             e.preventDefault();
-                            if (dragOverCell?.day !== dayNum || dragOverCell?.period !== per.index) {
-                              setDragOverCell({ day: dayNum, period: per.index });
-                            }
+                            if (!isDragOver) setDragOverCell({ day: dayNum, period: per.index });
                           }}
                           onDragLeave={() => {
-                            if (dragOverCell?.day === dayNum && dragOverCell?.period === per.index) {
-                              setDragOverCell(null);
-                            }
+                            if (isDragOver) setDragOverCell(null);
                           }}
                           onDrop={(e) => {
                             e.preventDefault();
-                            if (draggingCell) {
-                              performMoveOrSwap(draggingCell, dayNum, per.index);
-                            }
+                            if (draggingCell) performMoveOrSwap(draggingCell, dayNum, per.index);
                             setDraggingCell(null);
                             setDragOverCell(null);
                           }}
@@ -1887,6 +1484,8 @@ export function TimetableAutoBuilder(p: Props) {
                           <button
                             type="button"
                             draggable={Boolean(lesson)}
+                            aria-pressed={isSelected}
+                            aria-label={`${DAY_SHORT[dayNum]} ${per.start}, ${lesson ? subjectName(lesson.subject_id) : 'free'}`}
                             onDragStart={() => {
                               if (lesson) {
                                 setDraggingCell({ day: dayNum, period: per.index });
@@ -1898,42 +1497,31 @@ export function TimetableAutoBuilder(p: Props) {
                               setDragOverCell(null);
                             }}
                             onClick={() => handleCellTap(dayNum, per.index)}
-                            className={`min-h-[46px] w-full rounded-md border p-1.5 text-left transition ${
-                              isDragOver
-                                ? 'border-brand bg-brand/15 ring-2 ring-brand/40'
-                                : isSelected
-                                ? 'border-brand bg-brand/10 ring-2 ring-brand/30'
-                                : cellHasClash
-                                ? 'border-amber-400 bg-amber-50'
-                                : targetBusyForSelected
-                                ? 'border-amber-300 bg-amber-50/60'
+                            className={`min-h-[52px] w-full rounded-xl border-2 px-2 py-1.5 text-left ${
+                              isSelected
+                                ? 'border-brand bg-brand text-white'
+                                : isDragOver
+                                ? 'border-brand bg-white'
+                                : cellHasClash || targetBusyForSelected
+                                ? 'border-transparent bg-amber-50'
                                 : lesson
-                                ? 'cursor-grab border-slate-200 bg-slate-50 hover:bg-slate-100 active:cursor-grabbing'
+                                ? 'cursor-grab border-transparent bg-slate-100 hover:bg-slate-200 active:cursor-grabbing'
                                 : selectedLesson
-                                ? 'border-dashed border-slate-300 bg-white hover:border-brand hover:bg-brand/5'
-                                : 'border-transparent bg-white text-slate-300'
+                                ? 'border-dashed border-slate-400 bg-white hover:border-brand'
+                                : 'border-transparent bg-white'
                             }`}
                           >
                             {lesson ? (
-                              <div className="flex items-start gap-1">
-                                <GripVertical className="mt-0.5 h-3 w-3 shrink-0 text-slate-300" />
-                                <div className="min-w-0 flex-1">
-                                  <p className="truncate font-semibold text-slate-900">{subjectName(lesson.subject_id)}</p>
-                                  {lesson.teacher_id && (
-                                    <p className="truncate text-[10px] text-slate-500">{teacherName(lesson.teacher_id)}</p>
-                                  )}
-                                  {cellHasClash && (
-                                    <p className="text-[10px] font-semibold text-amber-800">Teacher busy</p>
-                                  )}
-                                </div>
-                              </div>
+                              <>
+                                <span className="block font-bold leading-tight">{subjectName(lesson.subject_id)}</span>
+                                {lesson.teacher_id && <span className="block leading-tight">{teacherName(lesson.teacher_id)}</span>}
+                                {cellHasClash && <span className="block font-bold text-amber-700">Teacher busy</span>}
+                              </>
                             ) : targetBusyForSelected ? (
-                              <span className="text-[10px] font-semibold text-amber-700">Busy</span>
+                              <span className="font-bold text-amber-700">Teacher busy</span>
                             ) : selectedLesson ? (
-                              <span className="text-[10px] text-slate-400">Move here</span>
-                            ) : (
-                              <span>—</span>
-                            )}
+                              <span className="text-slate-600">Here</span>
+                            ) : null}
                           </button>
                         </td>
                       );
@@ -1944,29 +1532,47 @@ export function TimetableAutoBuilder(p: Props) {
             </table>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
-            <button type="button" className={btn} onClick={() => setStep('plan')}>
-              Back to subjects
+          <div className="flex flex-wrap gap-x-5">
+            <button type="button" onClick={regenerateActiveClass} className={textLink}>
+              Make {classLabel(activeDraft.classId)} again
             </button>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className={btn} onClick={generate}>
-                Regenerate all
+            {targetClasses.length > 1 && (
+              <button type="button" onClick={generate} className={textLink}>
+                Make them all again
+              </button>
+            )}
+            <button type="button" onClick={() => void handleAskAiTips()} disabled={aiLoading} className={textLink}>
+              {aiLoading ? 'Asking AI' : 'Ask AI for advice'}
+            </button>
+          </div>
+          {aiTips && aiTips.length > 0 && (
+            <ul className="list-disc space-y-1.5 rounded-xl bg-slate-100 p-4 pl-8">
+              {aiTips.map((tip, i) => (
+                <li key={i}>{tip}</li>
+              ))}
+            </ul>
+          )}
+
+          <div className="space-y-3 border-t border-slate-200 pt-5">
+            <button
+              type="button"
+              className="btn-main w-full"
+              disabled={savingMode !== null || !hasLessons}
+              onClick={() => void saveDrafts('published')}
+            >
+              {savingMode === 'published' ? 'Sharing' : 'Share with teachers and parents'}
+            </button>
+            <div className="flex gap-3">
+              <button type="button" className="btn-plain" onClick={() => setStep('plan')}>
+                Back
               </button>
               <button
                 type="button"
-                className={btn}
-                disabled={savingMode !== null || !drafts?.some((d) => d.lessons.length > 0)}
-                onClick={() => saveDrafts('draft')}
+                className="btn-plain flex-1"
+                disabled={savingMode !== null || !hasLessons}
+                onClick={() => void saveDrafts('draft')}
               >
-                {savingMode === 'draft' ? 'Saving...' : 'Save as draft'}
-              </button>
-              <button
-                type="button"
-                className={primary}
-                disabled={savingMode !== null || !drafts?.some((d) => d.lessons.length > 0)}
-                onClick={() => saveDrafts('published')}
-              >
-                {savingMode === 'published' ? 'Publishing...' : 'Approve & publish all'}
+                {savingMode === 'draft' ? 'Saving' : 'Save, share later'}
               </button>
             </div>
           </div>

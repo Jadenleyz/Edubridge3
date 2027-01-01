@@ -18,7 +18,7 @@ export const DEFAULT_THEME: SchoolThemeConfig = {
 export const THEME_PRESETS: ThemePreset[] = [
   {
     id: 'navy-gold',
-    name: 'Sovereign Navy & Gold',
+    name: 'Navy and gold',
     description: 'Classic academic prestige with crisp contrast.',
     config: {
       theme_preset: 'navy-gold',
@@ -30,7 +30,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   },
   {
     id: 'forest-sand',
-    name: 'Forest Emerald & Sand',
+    name: 'Green and sand',
     description: 'Calm botanical heritage suited for all-through schools.',
     config: {
       theme_preset: 'forest-sand',
@@ -42,7 +42,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   },
   {
     id: 'burgundy-champagne',
-    name: 'Royal Burgundy & Brass',
+    name: 'Burgundy and brass',
     description: 'Distinguished collegiate tone with editorial headings.',
     config: {
       theme_preset: 'burgundy-champagne',
@@ -54,7 +54,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   },
   {
     id: 'indigo-amber',
-    name: 'Deep Indigo & Amber',
+    name: 'Indigo and amber',
     description: 'Contemporary STEM academy aesthetic with warm focus.',
     config: {
       theme_preset: 'indigo-amber',
@@ -66,7 +66,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   },
   {
     id: 'teal-amber',
-    name: 'Horizon Teal & Marigold',
+    name: 'Teal and orange',
     description: 'Fresh, approachable palette for primary and early years.',
     config: {
       theme_preset: 'teal-amber',
@@ -78,7 +78,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   },
   {
     id: 'obsidian-brass',
-    name: 'Obsidian Slate & Gold',
+    name: 'Black and gold',
     description: 'Minimal, high-contrast executive layout.',
     config: {
       theme_preset: 'obsidian-brass',
@@ -92,25 +92,34 @@ export const THEME_PRESETS: ThemePreset[] = [
 
 export const FONT_PAIRINGS: Record<
   ThemeFontPairing,
-  { id: ThemeFontPairing; label: string; detail: string; display: string; body: string }
+  {
+    id: ThemeFontPairing;
+    label: string;
+    detail: string;
+    display: string;
+    body: string;
+    /** The app's own fonts, where they differ from the website's. */
+    app?: string;
+  }
 > = {
   geometric: {
     id: 'geometric',
-    label: 'Crisp Geometric',
+    label: 'Plain',
     detail: 'Plus Jakarta Sans + DM Sans',
     display: '"Plus Jakarta Sans", system-ui, sans-serif',
     body: '"DM Sans Variable", "DM Sans", system-ui, sans-serif',
+    app: '"Schibsted Grotesk Variable", system-ui, sans-serif',
   },
   editorial: {
     id: 'editorial',
-    label: 'Institutional Editorial',
+    label: 'Classic',
     detail: 'Fraunces + Public Sans',
     display: '"Fraunces", Georgia, serif',
     body: '"Public Sans", system-ui, sans-serif',
   },
   modern: {
     id: 'modern',
-    label: 'Modern Academic',
+    label: 'Round',
     detail: 'Outfit + Manrope',
     display: '"Outfit", system-ui, sans-serif',
     body: '"Manrope", system-ui, sans-serif',
@@ -131,7 +140,7 @@ export const CORNER_STYLES: Record<
 > = {
   sharp: {
     id: 'sharp',
-    label: 'Structured',
+    label: 'Sharp',
     detail: 'Crisp architectural edges',
     radiusMd: '0.25rem',
     radiusLg: '0.375rem',
@@ -140,7 +149,7 @@ export const CORNER_STYLES: Record<
   },
   balanced: {
     id: 'balanced',
-    label: 'Balanced',
+    label: 'Medium',
     detail: 'Clean everyday polish',
     radiusMd: '0.375rem',
     radiusLg: '0.5rem',
@@ -149,7 +158,7 @@ export const CORNER_STYLES: Record<
   },
   soft: {
     id: 'soft',
-    label: 'Friendly Soft',
+    label: 'Soft',
     detail: 'Warm rounded surfaces',
     radiusMd: '0.5rem',
     radiusLg: '0.75rem',

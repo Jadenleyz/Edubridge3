@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, Eye, EyeOff, KeyRound, Lock, Mail, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, Eye, EyeOff, KeyRound, ShieldCheck } from 'lucide-react';
 import { requireSupabase } from '../../lib/supabase';
 import {
   SCHOOL_SLUG,
@@ -13,11 +13,20 @@ import { DEFAULT_THEME, loadCachedTheme } from '../../lib/themes';
 import { useAuth, useSchool } from '../../context/AuthContext';
 import { useToast } from '../ui/Toast';
 import { SchoolMark } from '../ui/SchoolMark';
+import { btnMain } from '../ui/buttons';
+import { useAppSurface } from '../layout/Band';
 import { InstallAppButton } from '../ui/InstallApp';
 import { ThemePickerStudio } from '../shared/ThemePickerStudio';
 import type { SchoolThemeConfig } from '../../types/database';
 
 type AuthMode = 'login' | 'setup' | 'forgot' | 'verify_notice';
+
+const PANEL_LINE: Record<AuthMode, string> = {
+  login: 'Sign in to see your school day.',
+  setup: 'Set up your school in a few minutes.',
+  forgot: 'We will help you back in.',
+  verify_notice: 'One more step.',
+};
 
 const NIGERIAN_STATES = [
   'Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno',
@@ -28,15 +37,15 @@ const NIGERIAN_STATES = [
 ];
 
 const inputCls =
-  'min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15';
-const primaryBtn =
-  'inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-60';
+  'min-h-[52px] w-full rounded-xl border bg-white px-4 text-base text-slate-900 placeholder:text-slate-500 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20';
+const primaryBtn = `${btnMain} min-h-[52px] w-full text-base`;
+const quietLink = 'min-h-[44px] w-full text-center text-sm font-bold text-brand hover:underline';
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="block">
-      <span className="block text-xs font-medium text-slate-700">{label}</span>
-      <div className="mt-1">{children}</div>
+      <span className="block text-sm font-bold">{label}</span>
+      <div className="mt-1.5">{children}</div>
     </label>
   );
 }
@@ -51,6 +60,7 @@ export function AuthPortal({
   initialMode?: 'login' | 'setup';
 }) {
   const { notify } = useToast();
+  useAppSurface();
   const { bootstrapStatus, refreshWorkspace, requirePasswordChange } = useAuth();
   const { school } = useSchool();
   const [mode, setMode] = useState<AuthMode>(() =>
@@ -64,7 +74,7 @@ export function AuthPortal({
   const [registeredEmail, setRegisteredEmail] = useState('');
   const [verifyMessage, setVerifyMessage] = useState('');
 
-  // First-time school setup (only allowed before a school exists)
+  // Set up your school (only allowed before a school exists)
   const [adminName, setAdminName] = useState('');
   const [phone, setPhone] = useState('');
   const [schoolName, setSchoolName] = useState(school.name === 'Demo School' ? '' : school.name);
@@ -194,124 +204,95 @@ export function AuthPortal({
   };
 
   return (
-    <div className="min-h-screen bg-brand-page lg:grid lg:grid-cols-12">
-      {/* Brand panel */}
-      <aside className="flex flex-col justify-between bg-brand px-6 py-8 text-white lg:col-span-5 lg:px-12 lg:py-12">
-        <div>
-          {onBack && (
-            <button
-              type="button"
-              onClick={onBack}
-              className="mb-8 inline-flex items-center gap-2 text-xs font-medium text-blue-200 hover:text-white"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Back to school website
-            </button>
-          )}
-          <div className="flex items-center gap-3">
-            <SchoolMark name={schoolLabel} size="lg" />
-            <div className="min-w-0">
-              <p className="font-display text-lg font-bold leading-tight">{schoolLabel}</p>
-              <p className="text-xs text-accent-light">Parent &amp; Staff Portal</p>
-            </div>
-          </div>
-          <h1 className="mt-10 hidden font-display text-3xl font-bold leading-tight tracking-tight lg:block">
-            Welcome back.
-          </h1>
-          <p className="mt-3 hidden max-w-sm text-sm leading-relaxed text-blue-100/90 lg:block">
-            {school.motto ||
-              'Follow results, attendance and fees, and stay in touch with your child’s teachers, all in one place.'}
-          </p>
-        </div>
-        <p className="mt-8 hidden text-xs text-blue-200/70 lg:block">
-          © {new Date().getFullYear()} {schoolLabel}
-        </p>
+    <div className="flex min-h-[100dvh] flex-col bg-white lg:flex-row">
+      {/* School panel */}
+      <aside className="bg-brand px-6 pb-9 pt-[calc(20px+env(safe-area-inset-top))] text-white lg:flex lg:w-[42%] lg:flex-col lg:justify-center lg:px-16">
+        {onBack && (
+          <button
+            type="button"
+            onClick={onBack}
+            className="-ml-2 mb-5 inline-flex min-h-[44px] items-center gap-2 self-start rounded-lg px-2 text-sm font-semibold text-white/85 hover:text-white lg:absolute lg:left-10 lg:top-8 lg:mb-0"
+          >
+            <ArrowLeft className="h-5 w-5" />
+            School website
+          </button>
+        )}
+        <SchoolMark name={schoolLabel} size="xl" />
+        <h1 className="mt-5 max-w-[14ch] text-balance font-display text-[36px] font-bold leading-[1.05] tracking-tight lg:max-w-[16ch] lg:text-[52px]">
+          {schoolLabel}
+        </h1>
+        <p className="mt-3 text-base text-white/80">{PANEL_LINE[mode]}</p>
       </aside>
 
-      {/* Form panel */}
-      <main className="flex items-center justify-center px-4 py-10 sm:px-8 lg:col-span-7">
-        <div className={`w-full rounded-xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8 ${mode === 'setup' && showThemePicker ? 'max-w-2xl' : 'max-w-md'}`}>
+      {/* Form */}
+      <main className="flex flex-1 justify-center px-5 pb-8 pt-6 lg:items-center lg:px-10">
+        <div className={`flex w-full flex-col ${mode === 'setup' && showThemePicker ? 'max-w-2xl' : 'max-w-md'}`}>
           {mode === 'login' && (
-            <div className="space-y-5">
-              <form onSubmit={handleLogin} className="space-y-4">
-                <div>
-                  <h2 className="text-xl font-bold text-slate-900">Sign in</h2>
-                  <p className="mt-1 text-xs text-slate-600">
-                    Use the email address registered with {schoolLabel}.
-                  </p>
-                </div>
+            <>
+              <form onSubmit={handleLogin} className="space-y-5">
+                <h2 className="sr-only">Sign in</h2>
                 <Field label="Email address">
-                  <div className="relative">
-                    <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                    <input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" className={`${inputCls} pl-9`} />
-                  </div>
+                  <input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} className={inputCls} />
                 </Field>
                 <div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-slate-700">Password</span>
-                    <button type="button" onClick={() => setMode('forgot')} className="text-xs font-medium text-brand hover:underline">
-                      Forgot password?
+                  <div className="flex items-end justify-between gap-3">
+                    <label htmlFor="sign-in-password" className="text-sm font-bold">Password</label>
+                    <button
+                      type="button"
+                      onClick={() => setMode('forgot')}
+                      className="-my-2 min-h-[44px] text-sm font-bold text-brand underline decoration-accent decoration-2 underline-offset-4"
+                    >
+                      I forgot my password
                     </button>
                   </div>
-                  <div className="relative mt-1">
-                    <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                    <input type={showPassword ? 'text' : 'password'} required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" className={`${inputCls} pl-9 pr-11`} />
-                    <button type="button" onClick={() => setShowPassword((v) => !v)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} className="absolute right-1 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:text-slate-700">
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  <div className="relative mt-1.5">
+                    <input id="sign-in-password" type={showPassword ? 'text' : 'password'} required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className={`${inputCls} pr-14`} />
+                    <button type="button" onClick={() => setShowPassword((v) => !v)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-slate-700">
+                      {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
                     </button>
                   </div>
                 </div>
                 <button type="submit" disabled={busy} className={primaryBtn}>
-                  <span>{busy ? 'Signing in...' : 'Sign In'}</span>
-                  <ArrowRight className="h-4 w-4" />
+                  {busy ? 'Signing in...' : 'Sign in'}
                 </button>
               </form>
-              <div className="flex justify-center"><InstallAppButton variant="link" /></div>
+              <InstallAppButton variant="link" />
 
-              {siteConfigured ? (
-                <div className="border-t border-slate-100 pt-4 text-xs leading-relaxed text-slate-600">
-                  <p>
-                    New accounts cannot be created directly from the portal. To enroll a child, submit an admission
-                    query and visit the school office—your account is created once approved.
-                  </p>
-                  {onOpenAdmissions && (
-                    <button
-                      type="button"
-                      onClick={onOpenAdmissions}
-                      className="mt-2.5 inline-flex items-center gap-1 font-semibold text-brand hover:underline"
-                    >
-                      <span>Apply for Admission</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setMode('setup')}
-                  className="w-full border-t border-slate-100 pt-3 text-center text-xs font-medium text-slate-500 hover:text-slate-800"
-                >
-                  First-time school administrator setup
-                </button>
-              )}
-            </div>
+              <div className="mt-auto pt-8 lg:mt-10 lg:pt-0">
+                {siteConfigured ? (
+                  <div className="border-t border-slate-200 pt-4 text-base">
+                    <p className="text-slate-600">New to the school? The school opens your account after you apply.</p>
+                    {onOpenAdmissions && (
+                      <button type="button" onClick={onOpenAdmissions} className="inline-flex min-h-[44px] items-center gap-2 font-bold text-brand hover:underline">
+                        Apply for admission
+                        <ArrowRight className="h-5 w-5" />
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <button type="button" onClick={() => setMode('setup')} className={`${quietLink} border-t border-slate-200 pt-4`}>
+                    Set up a new school
+                  </button>
+                )}
+              </div>
+            </>
           )}
 
           {mode === 'setup' && !siteConfigured && (
-            <form onSubmit={handleSchoolSetup} className="space-y-3.5">
+            <form onSubmit={handleSchoolSetup} className="space-y-5">
               <div>
-                <h2 className="text-xl font-bold text-slate-900">
-                  {bootstrapStatus.schoolCount > 0 ? 'Set up a new school' : 'First-time school setup'}
+                <h2 className="text-2xl font-bold tracking-tight">
+                  {bootstrapStatus.schoolCount > 0 ? 'Set up a new school' : 'Set up your school'}
                 </h2>
-                <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                <p className="mt-1 text-sm text-slate-600">
                   {bootstrapStatus.schoolCount > 0
-                    ? 'Creates a separate, isolated school workspace bound to this site link.'
-                    : 'This can only be done once. The account you create here becomes the Head Administrator.'}
+                    ? 'This makes a new school for this web address.'
+                    : 'You do this once. You will be the head admin.'}
                 </p>
                 {(boundHost || SCHOOL_SLUG) && (
-                  <p className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-medium text-slate-700">
-                    Workspace link:{' '}
-                    <span className="font-mono font-semibold text-slate-900">{boundHost || SCHOOL_SLUG}</span>
+                  <p className="mt-3 rounded-xl bg-slate-100 p-4 text-sm">
+                    Web address:{' '}
+                    <span className="font-bold [overflow-wrap:anywhere]">{boundHost || SCHOOL_SLUG}</span>
                   </p>
                 )}
               </div>
@@ -348,21 +329,21 @@ export function AuthPortal({
               <Field label="Password (at least 8 characters)">
                 <div className="relative">
                   <input type={showPassword ? 'text' : 'password'} required minLength={8} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className={`${inputCls} pr-11`} />
-                  <button type="button" onClick={() => setShowPassword((v) => !v)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} className="absolute right-1 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:text-slate-700">
+                  <button type="button" onClick={() => setShowPassword((v) => !v)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-slate-700">
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
               </Field>
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+              <div className="rounded-xl bg-slate-100 px-4 py-2">
                 <button
                   type="button"
                   onClick={() => setShowThemePicker((v) => !v)}
-                  className="flex w-full items-center justify-between text-left text-xs font-semibold text-slate-800"
+                  className="flex w-full items-center justify-between min-h-[44px] text-left text-sm font-bold"
                 >
                   <span className="flex items-center gap-2">
                     <span className="h-3.5 w-3.5 rounded-sm border border-black/10" style={{ backgroundColor: setupTheme.brand_primary }} />
                     <span className="h-3.5 w-3.5 rounded-sm border border-black/10" style={{ backgroundColor: setupTheme.brand_accent }} />
-                    <span>Pick School Theme &amp; Colors</span>
+                    <span>Choose the school’s colours</span>
                   </span>
                   <span className="text-brand">{showThemePicker ? 'Hide' : 'Customize'}</span>
                 </button>
@@ -372,17 +353,16 @@ export function AuthPortal({
                       value={setupTheme}
                       onChange={setSetupTheme}
                       schoolName={schoolName || schoolLabel}
-                      compact
                     />
                   </div>
                 )}
               </div>
               <button type="submit" disabled={busy} className={primaryBtn}>
                 <ShieldCheck className="h-4 w-4" />
-                <span>{busy ? 'Setting up...' : 'Create School Account'}</span>
+                <span>{busy ? 'Setting up...' : 'Create the school'}</span>
               </button>
-              <button type="button" onClick={() => setMode('login')} className="w-full text-center text-xs font-medium text-slate-600 hover:text-slate-900">
-                Back to Sign In
+              <button type="button" onClick={() => setMode('login')} className={quietLink}>
+                Back to sign in
               </button>
             </form>
           )}
@@ -390,18 +370,18 @@ export function AuthPortal({
           {mode === 'forgot' && (
             <form onSubmit={handlePasswordReset} className="space-y-4">
               <div>
-                <h2 className="text-xl font-bold text-slate-900">Reset your password</h2>
-                <p className="mt-1 text-xs text-slate-600">Enter your email and we will send you a recovery link.</p>
+                <h2 className="text-2xl font-bold tracking-tight">Reset your password</h2>
+                <p className="mt-1 text-sm text-slate-600">Enter your email and we will send you a link to choose a new password.</p>
               </div>
               <Field label="Email address">
                 <input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} className={inputCls} />
               </Field>
               <button type="submit" disabled={busy} className={primaryBtn}>
                 <KeyRound className="h-4 w-4" />
-                <span>{busy ? 'Sending...' : 'Send Recovery Email'}</span>
+                <span>{busy ? 'Sending...' : 'Send me the link'}</span>
               </button>
-              <button type="button" onClick={() => setMode('login')} className="w-full text-center text-xs font-medium text-slate-600 hover:text-slate-900">
-                Back to Sign In
+              <button type="button" onClick={() => setMode('login')} className={quietLink}>
+                Back to sign in
               </button>
             </form>
           )}
@@ -411,12 +391,12 @@ export function AuthPortal({
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
                 <CheckCircle2 className="h-6 w-6" />
               </div>
-              <h2 className="text-xl font-bold text-slate-900">Confirm your email</h2>
+              <h2 className="text-2xl font-bold tracking-tight">Confirm your email</h2>
               <p className="text-sm text-slate-600">
                 We sent a link to <span className="font-semibold text-slate-900">{registeredEmail}</span>. {verifyMessage}
               </p>
               <button type="button" onClick={() => setMode('login')} className={primaryBtn}>
-                Return to Sign In
+                Go to sign in
               </button>
             </div>
           )}

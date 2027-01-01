@@ -12,6 +12,8 @@
   --theme-radius-lg: 0.5rem;
   --theme-radius-xl: 0.75rem;
   --theme-radius-2xl: 1rem;
+  --app-font-display: "Schibsted Grotesk Variable", system-ui, sans-serif;
+  --app-font-sans: "Schibsted Grotesk Variable", system-ui, sans-serif;
   --sticky-bar-offset: 0px;
 }
 
@@ -63,6 +65,163 @@
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
+  }
+}
+
+/* The signed-in app and sign-in page: larger text, calmer greys and the app's fonts.
+   useAppSurface() sets this, so the public website is not affected. */
+body[data-app] {
+  --font-display: var(--app-font-display);
+  --font-sans: var(--app-font-sans);
+  --text-xs: 0.8125rem;
+  --text-sm: 0.9375rem;
+  --color-slate-50: #F6F7F9;
+  --color-slate-100: #EEF0F2;
+  --color-slate-200: #DDE1E7;
+  --color-slate-300: #C3CAD3;
+  --color-slate-400: #6B7789;
+  --color-slate-500: #5A6779;
+  --color-slate-600: #4B586B;
+  --color-slate-700: #334155;
+  --color-slate-900: #0F1B2E;
+  --color-emerald-700: #0B6138;
+  --color-red-700: #A8201A;
+  --color-amber-700: #855300;
+  font-family: var(--font-sans);
+  color: #0F1B2E;
+  background: #FFFFFF;
+}
+/* These fonts space out their commas when digits are all one width. */
+body[data-app] .tabular-nums {
+  font-variant-numeric: normal;
+}
+/* Form fields need an outline that is easy to see, and 16px text stops phones zooming in. */
+body[data-app] :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea):not(:focus) {
+  border-color: #7C8899;
+}
+@media (max-width: 639px) {
+  body[data-app] :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea) {
+    font-size: 1rem;
+  }
+}
+/* Report cards, receipts and other printed sheets keep the look they had. */
+body[data-app] .print-sheet {
+  --font-display: var(--theme-font-display);
+  --font-sans: var(--theme-font-sans);
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --color-slate-50: oklch(98.4% 0.003 247.858);
+  --color-slate-100: oklch(96.8% 0.007 247.896);
+  --color-slate-200: oklch(92.9% 0.013 255.508);
+  --color-slate-300: oklch(86.9% 0.022 252.894);
+  --color-slate-400: oklch(70.4% 0.04 256.788);
+  --color-slate-500: oklch(55.4% 0.046 257.417);
+  --color-slate-600: oklch(44.6% 0.043 257.281);
+  --color-slate-700: oklch(37.2% 0.044 257.287);
+  --color-slate-900: oklch(20.8% 0.042 265.755);
+  --color-emerald-700: oklch(50.8% 0.118 165.612);
+  --color-red-700: oklch(50.5% 0.213 27.518);
+  --color-amber-700: oklch(55.5% 0.163 48.998);
+  font-family: var(--font-sans);
+}
+body[data-app] .print-sheet .tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+/* The bar shows the menu name until the page gives its own title. */
+.band-title:not(:empty) + .band-title-fallback {
+  display: none;
+}
+
+/* Shared controls. Utilities in the markup can still change size and place. */
+@layer components {
+  .btn-main,
+  .btn-plain,
+  .btn-danger {
+    display: inline-flex;
+    min-height: 48px;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border-radius: var(--radius-xl);
+    padding: 4px 16px;
+    font-size: var(--text-sm);
+    font-weight: 700;
+    line-height: 1.25;
+    text-align: center;
+    transition: background-color 150ms, color 150ms;
+  }
+  .btn-main {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .btn-main:hover:not(:disabled) {
+    background: var(--color-accent-hover);
+  }
+  .btn-plain {
+    border: 2px solid var(--brand);
+    background: #fff;
+    color: var(--brand);
+  }
+  .btn-plain:hover:not(:disabled) {
+    background: var(--color-blue-50);
+  }
+  .btn-danger {
+    background: var(--color-red-700);
+    color: #fff;
+  }
+  .btn-danger:hover:not(:disabled) {
+    background: var(--color-red-800);
+  }
+  .btn-red {
+    border-color: var(--color-red-700);
+    color: var(--color-red-700);
+  }
+  .btn-small {
+    min-height: 44px;
+    padding: 4px 12px;
+  }
+  :is(.btn-main, .btn-plain, .btn-danger):disabled {
+    opacity: 0.6;
+  }
+  .field {
+    min-height: 50px;
+    width: 100%;
+    border: 1px solid var(--color-slate-400);
+    border-radius: var(--radius-xl);
+    background: #fff;
+    padding: 8px 14px;
+    font-size: var(--text-sm);
+    font-weight: 400;
+    color: var(--color-slate-900);
+  }
+  .field:read-only:not(select) {
+    background: var(--color-slate-100);
+  }
+  .label {
+    display: block;
+    font-size: var(--text-sm);
+    font-weight: 700;
+    color: var(--color-slate-900);
+  }
+}
+
+/* The large amount on the payment page keeps its size on phones. */
+body[data-app] input.money-input {
+  font-size: inherit;
+}
+
+/* Rows of choices scroll sideways without a visible bar. */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* A page's own icon buttons take the place of search in the phone bar. */
+@media (max-width: 1023px) {
+  .bar-actions:not(:empty) + .bar-search {
+    display: none;
   }
 }
 

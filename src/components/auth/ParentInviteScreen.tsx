@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Loader2, ShieldCheck, UserPlus } from 'lucide-react';
 import { requireSupabase } from '../../lib/supabase';
+import { useAppSurface } from '../layout/Band';
+import { btnMain, btnPlain, textLink } from '../ui/buttons';
 import { SchoolMark } from '../ui/SchoolMark';
 
 interface Props {
@@ -38,9 +39,10 @@ async function readFunctionError(error: unknown, fallback: string): Promise<{ me
 }
 
 export function ParentInviteScreen({ token, onDone, onOpenPortal }: Props) {
+  useAppSurface();
   const [state, setState] = useState<InviteState>('loading');
   const [message, setMessage] = useState('');
-  const [schoolName, setSchoolName] = useState('School Portal');
+  const [schoolName, setSchoolName] = useState('Your school');
   const [schoolLogoUrl, setSchoolLogoUrl] = useState<string | null>(null);
   const [label, setLabel] = useState('');
   const [remainingUses, setRemainingUses] = useState<number | null>(null);
@@ -143,182 +145,99 @@ export function ParentInviteScreen({ token, onDone, onOpenPortal }: Props) {
     }
   };
 
+  const goToSignIn = () => {
+    window.history.replaceState({}, '', '/portal');
+    onOpenPortal();
+  };
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-brand-page px-4 py-10">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+    <div className="flex min-h-screen justify-center bg-white px-5 py-10 sm:items-center">
+      <div className="w-full max-w-md">
         <div className="flex items-center gap-3">
           <SchoolMark name={schoolName} logoUrl={schoolLogoUrl} size="md" />
-          <div className="min-w-0">
-            <h1 className="truncate font-display text-lg font-bold text-slate-900">{schoolName}</h1>
-            <p className="text-xs text-slate-500">Parent portal invitation</p>
-          </div>
+          <p className="min-w-0 truncate font-bold">{schoolName}</p>
         </div>
 
-        {state === 'loading' && (
-          <div className="flex flex-col items-center py-10 text-center">
-            <Loader2 className="h-7 w-7 animate-spin text-brand" />
-            <p className="mt-3 text-xs font-medium text-slate-600">Checking your invitation link...</p>
-          </div>
-        )}
+        {state === 'loading' && <p className="mt-8 text-slate-600">Checking your link...</p>}
 
         {state !== 'loading' && state !== 'valid' && (
-          <div className="mt-6 space-y-4">
-            <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
-              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
-              <div>
-                <p className="font-semibold">
-                  {state === 'expired'
-                    ? 'Invitation link expired'
-                    : state === 'revoked'
-                    ? 'Invitation link revoked'
-                    : state === 'full'
-                    ? 'Invitation link is full'
-                    : 'Invalid invitation link'}
-                </p>
-                <p className="mt-1 text-xs leading-relaxed text-amber-900">{message}</p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                window.history.replaceState({}, '', '/portal');
-                onOpenPortal();
-              }}
-              className="min-h-[44px] w-full rounded-lg border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50"
-            >
-              Go to sign in
+          <div className="mt-6">
+            <h1 className="text-2xl font-bold tracking-tight">
+              {state === 'expired' ? 'This link is too old' : state === 'revoked' ? 'This link was stopped' : state === 'full' ? 'This link is full' : 'This link does not work'}
+            </h1>
+            <p className="mt-2 text-slate-600">{message}</p>
+            <button type="button" onClick={goToSignIn} className={`${btnPlain} mt-6 w-full`}>
+              Sign in
             </button>
           </div>
         )}
 
         {state === 'valid' && createdDone && (
-          <div className="mt-6 space-y-4 text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-700">
-              <CheckCircle2 className="h-6 w-6" />
-            </div>
-            <div>
-              <h2 className="text-lg font-bold text-slate-900">Your account is ready</h2>
-              <p className="mt-1 text-xs text-slate-600">
-                Sign in with your email and password, then add your child. It takes about a minute.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onOpenPortal}
-              className="min-h-[44px] w-full rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover"
-            >
-              Go to sign in
+          <div className="mt-6">
+            <h1 className="text-2xl font-bold tracking-tight">Your account is ready</h1>
+            <p className="mt-2 text-slate-600">Sign in, then add your child.</p>
+            <button type="button" onClick={onOpenPortal} className={`${btnMain} mt-6 w-full`}>
+              Sign in
             </button>
           </div>
         )}
 
         {state === 'valid' && !createdDone && (
-          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-950">
-              <div className="flex items-center gap-2 font-semibold">
-                <ShieldCheck className="h-4 w-4 text-emerald-700" />
-                <span>Create your parent account</span>
-              </div>
-              {label && <p className="mt-0.5 text-emerald-800">Invite: {label}</p>}
-              {remainingUses !== null && (
-                <p className="mt-0.5 text-emerald-800 tabular-nums">
-                  {remainingUses} spot{remainingUses === 1 ? '' : 's'} remaining on this link
+          <form onSubmit={handleSubmit} className="mt-6 space-y-5">
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight">Make your parent account</h1>
+              {label && <p className="mt-1 text-slate-600">{label}</p>}
+              {remainingUses !== null && remainingUses <= 10 && (
+                <p className="mt-1 text-sm font-bold text-amber-700">
+                  Only {remainingUses} {remainingUses === 1 ? 'place' : 'places'} left on this link
                 </p>
               )}
             </div>
-
             {formError && (
-              <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-800">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{formError}</span>
-              </div>
+              <p role="alert" className="rounded-xl bg-red-50 p-4 font-bold text-red-800">
+                {formError}
+              </p>
             )}
-
-            <div>
-              <label htmlFor="invite-name" className="block text-xs font-medium text-slate-700">
-                Full name
-              </label>
+            <label className="block">
+              <span className="label">Your full name</span>
+              <input type="text" required minLength={2} autoComplete="name" value={fullName} onChange={(e) => setFullName(e.target.value)} className="field mt-1.5" />
+            </label>
+            <label className="block">
+              <span className="label">Phone number</span>
               <input
-                id="invite-name"
-                type="text"
-                required
-                minLength={2}
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="e.g. Mrs. Ada Okafor"
-                className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="invite-phone" className="block text-xs font-medium text-slate-700">
-                Phone number
-              </label>
-              <input
-                id="invite-phone"
                 type="tel"
                 required
                 minLength={7}
+                autoComplete="tel"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="e.g. 0803 123 4567"
-                className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm"
+                placeholder="0803 123 4567"
+                className="field mt-1.5"
               />
-            </div>
-
-            <div>
-              <label htmlFor="invite-email" className="block text-xs font-medium text-slate-700">
-                Email address
-              </label>
+            </label>
+            <label className="block">
+              <span className="label">Email</span>
+              <input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} className="field mt-1.5" />
+            </label>
+            <label className="block">
+              <span className="label">Choose a password</span>
               <input
-                id="invite-email"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="parent@example.com"
-                className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="invite-password" className="block text-xs font-medium text-slate-700">
-                Password
-              </label>
-              <input
-                id="invite-password"
                 type="password"
                 required
                 minLength={8}
+                autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="At least 8 characters"
-                className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm"
+                className="field mt-1.5"
               />
-            </div>
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-60"
-            >
-              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
-              <span>{submitting ? 'Creating account...' : 'Create parent account'}</span>
+              <span className="mt-1 block text-sm text-slate-600">At least 8 characters</span>
+            </label>
+            <button type="submit" disabled={submitting} className={`${btnMain} w-full`}>
+              {submitting ? 'Making your account...' : 'Make my account'}
             </button>
-
-            <p className="text-center text-xs text-slate-500">
-              Already have an account?{' '}
-              <button
-                type="button"
-                onClick={() => {
-                  window.history.replaceState({}, '', '/portal');
-                  onOpenPortal();
-                }}
-                className="font-semibold text-brand hover:underline"
-              >
-                Sign in
-              </button>
-            </p>
+            <button type="button" onClick={goToSignIn} className={`${textLink} w-full justify-center`}>
+              I already have an account
+            </button>
           </form>
         )}
       </div>

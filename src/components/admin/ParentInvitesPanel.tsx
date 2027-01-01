@@ -1,24 +1,27 @@
 import { useLiveRefresh } from '../../hooks/useLiveRefresh';
 import React, { useCallback, useEffect, useState } from 'react';
 import { parentInviteWhatsAppHref } from '../../lib/inviteMessage';
-import { Ban, ChevronDown, ChevronUp, Copy, Link2, MessageCircle, Plus, Users } from 'lucide-react';
+import { Copy, MessageCircle, Plus } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { formatDate, formatDateTime } from '../../lib/formatters';
 import { requireSupabase } from '../../lib/supabase';
 import type { ParentInvitation, ParentInvitationUse } from '../../types/database';
-import { ConfirmDialog, EmptyState, Modal, SkeletonRows, StatusText } from '../ui/Primitives';
+import { StickyAction, useIsDesktop } from '../layout/Band';
+import { textLink } from '../ui/buttons';
+import { ConfirmDialog, Modal, SkeletonRows, StatusText } from '../ui/Primitives';
 import { useToast } from '../ui/Toast';
 
 function inviteStatus(inv: ParentInvitation): { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' } {
-  if (inv.revoked_at) return { label: 'Revoked', tone: 'danger' };
-  if (new Date(inv.expires_at).getTime() <= Date.now()) return { label: 'Expired', tone: 'neutral' };
+  if (inv.revoked_at) return { label: 'Stopped', tone: 'danger' };
+  if (new Date(inv.expires_at).getTime() <= Date.now()) return { label: 'Ended', tone: 'neutral' };
   if (inv.max_uses !== null && inv.use_count >= inv.max_uses) return { label: 'Full', tone: 'warning' };
-  return { label: 'Active', tone: 'success' };
+  return { label: 'Working', tone: 'success' };
 }
 
 export function ParentInvitesPanel() {
   const { activeSchool } = useAuth();
   const { notify } = useToast();
+  const desktop = useIsDesktop();
 
   const [invites, setInvites] = useState<ParentInvitation[]>([]);
   const [usesByInvite, setUsesByInvite] = useState<Record<string, ParentInvitationUse[]>>({});
@@ -57,7 +60,7 @@ export function ParentInvitesPanel() {
       }
       setUsesByInvite(grouped);
     } catch (err) {
-      notify('error', 'Could not load invitation links', err instanceof Error ? err.message : undefined);
+      notify('error', 'The links did not load', err instanceof Error ? err.message : undefined);
     } finally {
       setLoading(false);
     }
@@ -91,7 +94,7 @@ export function ParentInvitesPanel() {
       const sb = requireSupabase();
       const parsedMax = maxUses.trim() ? Number(maxUses.trim()) : null;
       if (parsedMax !== null && (!Number.isInteger(parsedMax) || parsedMax < 1)) {
-        throw new Error('Maximum people must be a whole number of at least 1, or leave blank.');
+        throw new Error('Type a whole number of people, or leave it empty.');
       }
       const { error } = await sb.rpc('create_parent_invitation', {
         p_school_id: activeSchool.id,
@@ -100,14 +103,14 @@ export function ParentInvitesPanel() {
         p_max_uses: parsedMax,
       });
       if (error) throw error;
-      notify('success', 'Invitation link created', 'Copy it or share it on WhatsApp.');
+      notify('success', 'Link made', 'Send it on WhatsApp or copy it.');
       setCreateOpen(false);
       setLabel('');
       setExpiryDays(30);
       setMaxUses('');
       await loadInvites();
     } catch (err) {
-      notify('error', 'Could not create link', err instanceof Error ? err.message : undefined);
+      notify('error', 'The link was not made', err instanceof Error ? err.message : undefined);
     } finally {
       setSaving(false);
     }
@@ -123,151 +126,107 @@ export function ParentInvitesPanel() {
         p_invitation_id: revokeTarget.id,
       });
       if (error) throw error;
-      notify('success', 'Invitation link revoked', 'No new parents can use this link.');
+      notify('success', 'Link stopped');
       setRevokeTarget(null);
       await loadInvites();
     } catch (err) {
-      notify('error', 'Could not revoke link', err instanceof Error ? err.message : undefined);
+      notify('error', 'The link was not stopped', err instanceof Error ? err.message : undefined);
     } finally {
       setSaving(false);
     }
   };
 
+  const makeButton = (
+    <button type="button" onClick={() => setCreateOpen(true)} className="btn-main">
+      <Plus className="h-5 w-5" />
+      <span>Make an invite link</span>
+    </button>
+  );
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
-        <div>
-          <h2 className="text-sm font-bold text-slate-900">Reusable parent invitation links</h2>
-          <p className="mt-0.5 text-xs text-slate-600">
-            One link works for many parents. Post it in a WhatsApp group and see who joined.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setCreateOpen(true)}
-          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-semibold text-white hover:bg-brand-hover"
-        >
-          <Plus className="h-4 w-4" />
-          <span>Create invite link</span>
-        </button>
-      </div>
+    <div>
+      <p className="max-w-prose text-slate-700">
+        One link works for many parents. Send it to a WhatsApp group and see who has joined.
+      </p>
+      {desktop && <div className="mt-4">{makeButton}</div>}
 
       {loading ? (
-        <SkeletonRows rows={4} cols={4} />
+        <div className="mt-5">
+          <SkeletonRows rows={4} cols={4} />
+        </div>
       ) : invites.length === 0 ? (
-        <EmptyState
-          icon={Link2}
-          title="No invitation links yet"
-          description="Create a link to share in your parent WhatsApp group so parents can sign up safely."
-          action={
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              className="min-h-[42px] rounded-lg bg-brand px-4 text-sm font-semibold text-white"
-            >
-              Create invite link
-            </button>
-          }
-        />
+        <p className="mt-5 rounded-xl bg-slate-100 p-4 text-slate-700">No links yet.</p>
       ) : (
-        <div className="space-y-3">
+        <ul className="mt-3 divide-y divide-slate-200 lg:grid lg:grid-cols-2 lg:gap-x-12 lg:divide-y-0">
           {invites.map((inv) => {
             const st = inviteStatus(inv);
             const uses = usesByInvite[inv.id] || [];
             const isExpanded = expandedId === inv.id;
-            const isActive = st.label === 'Active';
-
             return (
-              <div key={inv.id} className="rounded-xl border border-slate-200 bg-white p-4">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-sm font-bold text-slate-900">{inv.label}</p>
-                      <StatusText tone={st.tone} label={st.label} />
-                    </div>
-                    <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                      Expires {formatDate(inv.expires_at)} ·{' '}
-                      <span className="font-semibold text-slate-700">
-                        {inv.use_count}
-                        {inv.max_uses !== null ? ` / ${inv.max_uses}` : ''} joined
-                      </span>
-                    </p>
+              <li key={inv.id} className="py-4 lg:border-b lg:border-slate-200">
+                <div className="flex items-start justify-between gap-3">
+                  <h2 className="text-base font-bold [overflow-wrap:anywhere]">{inv.label}</h2>
+                  <StatusText tone={st.tone} label={st.label} />
+                </div>
+                <p className="text-sm text-slate-600">
+                  {inv.use_count}
+                  {inv.max_uses !== null ? ` of ${inv.max_uses}` : ''} joined. {st.label === 'Ended' ? 'Ended' : 'Ends'}{' '}
+                  {formatDate(inv.expires_at)}.
+                </p>
+                {st.label === 'Working' && (
+                  <div className="mt-3 grid grid-cols-2 gap-2.5">
+                    <a href={whatsappHref(inv)} target="_blank" rel="noopener noreferrer" className="btn-plain">
+                      <MessageCircle className="h-5 w-5" />
+                      <span>WhatsApp</span>
+                    </a>
+                    <button type="button" onClick={() => void handleCopy(inv)} className="btn-plain">
+                      <Copy className="h-5 w-5" />
+                      <span>Copy link</span>
+                    </button>
                   </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
+                )}
+                <div className="mt-1 flex flex-wrap gap-x-5">
+                  {uses.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => void handleCopy(inv)}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      aria-expanded={isExpanded}
+                      onClick={() => setExpandedId(isExpanded ? null : inv.id)}
+                      className={textLink}
                     >
-                      <Copy className="h-3.5 w-3.5" />
-                      <span>Copy</span>
+                      {isExpanded ? 'Hide who joined' : 'See who joined'}
                     </button>
-                    {isActive && (
-                      <a
-                        href={whatsappHref(inv)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
-                      >
-                        <MessageCircle className="h-3.5 w-3.5" />
-                        <span>Share on WhatsApp</span>
-                      </a>
-                    )}
-                    {!inv.revoked_at && (
-                      <button
-                        type="button"
-                        onClick={() => setRevokeTarget(inv)}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 text-xs font-semibold text-red-700 hover:bg-red-50"
-                      >
-                        <Ban className="h-3.5 w-3.5" />
-                        <span>Revoke</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="mt-3 border-t border-slate-100 pt-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setExpandedId(isExpanded ? null : inv.id)}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900"
-                  >
-                    <Users className="h-3.5 w-3.5 text-slate-500" />
-                    <span>
-                      {uses.length === 0 ? 'No parents joined yet' : `See who joined (${uses.length})`}
-                    </span>
-                    {uses.length > 0 &&
-                      (isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />)}
-                  </button>
-
-                  {isExpanded && uses.length > 0 && (
-                    <ul className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-200 bg-slate-50/50">
-                      {uses.map((u) => (
-                        <li key={u.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
-                          <div className="min-w-0">
-                            <p className="font-semibold text-slate-900">{u.full_name}</p>
-                            <p className="truncate text-slate-600">
-                              {u.email} · {u.phone}
-                            </p>
-                          </div>
-                          <span className="text-[11px] text-slate-500 tabular-nums">{formatDateTime(u.created_at)}</span>
-                        </li>
-                      ))}
-                    </ul>
+                  )}
+                  {!inv.revoked_at && st.label !== 'Ended' && (
+                    <button type="button" onClick={() => setRevokeTarget(inv)} className={textLink}>
+                      Stop this link
+                    </button>
                   )}
                 </div>
-              </div>
+                {isExpanded && uses.length > 0 && (
+                  <ul className="mt-2 divide-y divide-slate-300 rounded-xl bg-slate-100 px-4">
+                    {uses.map((u) => (
+                      <li key={u.id} className="py-3">
+                        <p className="font-bold">{u.full_name}</p>
+                        <p className="text-sm text-slate-600 [overflow-wrap:anywhere]">
+                          {[u.phone, u.email].filter(Boolean).join(', ')}
+                        </p>
+                        <p className="text-sm text-slate-600">{formatDateTime(u.created_at)}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
+      <StickyAction>{makeButton}</StickyAction>
 
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create parent invitation link">
+      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Make an invite link">
         <form onSubmit={handleCreate} className="space-y-4">
           <div>
-            <label htmlFor="invite-label" className="block text-xs font-medium text-slate-700">
-              Label
+            <label htmlFor="invite-label" className="label">
+              Name of the link
             </label>
             <input
               id="invite-label"
@@ -277,20 +236,20 @@ export function ParentInvitesPanel() {
               maxLength={120}
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder="e.g. JSS 1 Parents WhatsApp Group"
-              className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
+              placeholder="JSS 1 parents"
+              className="field mt-1.5 w-full"
             />
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="invite-expiry" className="block text-xs font-medium text-slate-700">
-                Expires in
+              <label htmlFor="invite-expiry" className="label">
+                Works for
               </label>
               <select
                 id="invite-expiry"
                 value={expiryDays}
                 onChange={(e) => setExpiryDays(Number(e.target.value) as 7 | 30 | 90)}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+                className="field mt-1.5 w-full"
               >
                 <option value={7}>7 days</option>
                 <option value={30}>30 days</option>
@@ -298,8 +257,8 @@ export function ParentInvitesPanel() {
               </select>
             </div>
             <div>
-              <label htmlFor="invite-max" className="block text-xs font-medium text-slate-700">
-                Max people (optional)
+              <label htmlFor="invite-max" className="label">
+                Most people who can join
               </label>
               <input
                 id="invite-max"
@@ -309,26 +268,13 @@ export function ParentInvitesPanel() {
                 value={maxUses}
                 onChange={(e) => setMaxUses(e.target.value)}
                 placeholder="No limit"
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm tabular-nums"
+                className="field mt-1.5 w-full tabular-nums"
               />
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setCreateOpen(false)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="min-h-[40px] rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
-            >
-              {saving ? 'Creating...' : 'Create link'}
-            </button>
-          </div>
+          <button type="submit" disabled={saving} className="btn-main w-full">
+            {saving ? 'Making the link' : 'Make link'}
+          </button>
         </form>
       </Modal>
 
@@ -338,13 +284,13 @@ export function ParentInvitesPanel() {
         onConfirm={() => void handleRevoke()}
         destructive
         loading={saving}
-        title="Revoke invitation link?"
+        title="Stop this link?"
         message={
           revokeTarget
-            ? `Parents will no longer be able to sign up with "${revokeTarget.label}". Accounts already created stay active.`
+            ? `No one else can join with “${revokeTarget.label}”. Parents who already joined keep their accounts.`
             : ''
         }
-        confirmLabel="Revoke link"
+        confirmLabel="Stop link"
       />
     </div>
   );

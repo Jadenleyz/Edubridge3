@@ -1,27 +1,22 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useRef, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ChevronDown,
   Copy,
   Download,
-  Edit3,
-  Eye,
   FileSpreadsheet,
   FileText,
   GraduationCap,
-  MessageCircle,
-  Phone,
+  HelpCircle,
+  MoreVertical,
   Plus,
-  RotateCcw,
-  SlidersHorizontal,
-  Trash2,
   Upload,
   Users,
-  Wallet,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { exportTable, type ExportFormat } from '../../lib/exportReport';
-import { downloadCsv, formatDate, parseCsvText } from '../../lib/formatters';
+import { downloadCsv, formatNaira, parseCsvText } from '../../lib/formatters';
 import { nextAdmissionNumbers } from '../../lib/admissionNumber';
+import { leftToPay } from '../../lib/fees';
 import { takeSearchHandoff } from '../../lib/searchHandoff';
 import { requireSupabase } from '../../lib/supabase';
 import { provisionParentForStudents, type ParentLogin } from '../../lib/parentAccounts';
@@ -40,11 +35,18 @@ import {
   ResponsiveTable,
   SearchInput,
   SkeletonRows,
-  StatusText,
+  openHelpArticle,
 } from '../ui/Primitives';
+import { PageBand, StickyAction } from '../layout/Band';
+import { Chips } from '../ui/Chips';
+import { barIcon, btnMain, btnPlain, textLink } from '../ui/buttons';
+import { Fold } from '../ui/Fold';
+import { PickFile } from '../ui/PickFile';
 import { useToast } from '../ui/Toast';
+import { RecordPayment } from './RecordPayment';
+import { StudentPage } from './StudentPage';
 
-const PAGE_SIZE = 12;
+const PAGE_SIZE = 25;
 
 interface SiblingDraft {
   key: string;
@@ -56,15 +58,9 @@ interface SiblingDraft {
   admissionNumber: string;
 }
 
-function toWhatsAppUrl(phone: string | null | undefined): string | null {
-  const digits = (phone || '').replace(/\D/g, '');
-  if (!digits) return null;
-  const intl = digits.startsWith('234') ? digits : digits.startsWith('0') ? `234${digits.slice(1)}` : digits;
-  return `https://wa.me/${intl}`;
-}
-
 export function StudentManagement({ onViewFees }: { onViewFees?: (student: Student) => void } = {}) {
-  const { activeSchool, currentAcademicSession } = useAuth();
+  const { activeSchool, currentAcademicSession, settings } = useAuth();
+  const symbol = settings?.currency_symbol || '₦';
   const { notify } = useToast();
 
   const [students, setStudents] = useState<Student[]>([]);
@@ -74,8 +70,14 @@ export function StudentManagement({ onViewFees }: { onViewFees?: (student: Stude
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [search, setSearch] = useState(() => takeSearchHandoff('students')?.query ?? '');
+  const [handoff] = useState(() => takeSearchHandoff('students'));
+  const [search, setSearch] = useState(handoff?.query ?? '');
+  /** The class shown, such as "JSS 1". Empty for everyone. */
+  const [levelFilter, setLevelFilter] = useState('');
+  /** One arm of that class. */
   const [classFilter, setClassFilter] = useState('');
+  const [owed, setOwed] = useState<Map<string, number>>(() => new Map());
+  const [paying, setPaying] = useState<Student | null>(null);
   const [statusFilter, setStatusFilter] = useState<'active' | 'archived' | 'all'>('active');
   const [hasArchived, setHasArchived] = useState(false);
 
@@ -137,8 +139,15 @@ export function StudentManagement({ onViewFees }: { onViewFees?: (student: Stude
     setClasses((data as SchoolClass[]) || []);
   }, [activeSchool]);
 
+  const levelClassIds = useMemo(
+    () => (levelFilter ? classes.filter((c) => c.name === levelFilter).map((c) => c.id) : null),
+    [classes, levelFilter]
+  );
+  const requestRef = useRef(0);
+  const openOnlyMatchRef = useRef(Boolean(handoff?.query));
   const loadStudents = useCallback(async () => {
     if (!activeSchool) return;
+    const request = ++requestRef.current;
     setLoading(true);
     setLoadError(null);
     try {
@@ -147,19 +156,25 @@ export function StudentManagement({ onViewFees }: { onViewFees?: (student: Stude
         .from('students')
         .select('*, class:classes(id, name, arm)', { count: 'exact' })
         .eq('school_id', activeSchool.id)
-        .order('created_at', { ascending: false });
+        .order('first_name')
+        .order('last_name')
+        .order('id');
 
       if (statusFilter !== 'all') {
         query = query.eq('status', statusFilter);
       }
       if (classFilter) {
         query = query.eq('current_class_id', classFilter);
+      } else if (levelClassIds) {
+        query = query.in('current_class_id', levelClassIds);
       }
       if (search.trim()) {
-        const q = search.trim();
-        query = query.or(
-          `first_name.ilike.%${q}%,last_name.ilike.%${q}%,admission_number.ilike.%${q}%,guardian_name.ilike.%${q}%`
-        );
+        // Every word must match, so "Ada Obi" finds Ada Obi.
+        for (const word of search.trim().split(/\s+/).map((w) => w.replace(/[,()%]/g, '')).filter(Boolean)) {
+          query = query.or(
+            `first_name.ilike.%${word}%,last_name.ilike.%${word}%,admission_number.ilike.%${word}%,guardian_name.ilike.%${word}%`
+          );
+        }
       }
 
       const from = (page - 1) * PAGE_SIZE;
@@ -176,24 +191,45 @@ export function StudentManagement({ onViewFees }: { onViewFees?: (student: Stude
 
       const archivedExists = (archivedRes.count ?? 0) > 0;
       setHasArchived(archivedExists);
-      setStudents((data as Student[]) || []);
+      const shown = (data as Student[]) || [];
+      const { data: feeRows } = shown.length
+        ? await sb
+            .from('student_fees')
+            .select('student_id, amount_due, amount_paid, status')
+            .eq('school_id', activeSchool.id)
+            .in('student_id', shown.map((st) => st.id))
+        : { data: [] };
+      if (request !== requestRef.current) return;
+      const balances = new Map<string, number>();
+      (feeRows || []).forEach((f) => balances.set(f.student_id, (balances.get(f.student_id) || 0) + leftToPay(f)));
+      setOwed(balances);
+      setStudents(shown);
       setTotalCount(count || 0);
+      setProfileStudent((open) => shown.find((st) => st.id === open?.id) ?? open);
+      // A search that opened this page for one student goes straight to that student.
+      if (openOnlyMatchRef.current) {
+        openOnlyMatchRef.current = false;
+        if (shown.length === 1) setProfileStudent(shown[0]);
+      }
     } catch (err) {
+      if (request !== requestRef.current) return;
       const msg = err instanceof Error ? err.message : 'Unable to load students.';
       setLoadError(msg);
       notify('error', 'Failed to load students', msg);
     } finally {
-      setLoading(false);
+      if (request === requestRef.current) setLoading(false);
     }
-  }, [activeSchool, classFilter, notify, page, search, statusFilter]);
+  }, [activeSchool, classFilter, levelClassIds, notify, page, search, statusFilter]);
 
   useEffect(() => {
     loadClasses();
   }, [loadClasses]);
 
   useEffect(() => {
-    loadStudents();
-  }, [loadStudents]);
+    // Wait for a pause in typing before asking for the list again.
+    const timer = window.setTimeout(loadStudents, search ? 250 : 0);
+    return () => window.clearTimeout(timer);
+  }, [loadStudents, search]);
 
   const openCreateModal = () => {
     setEditing(null);
@@ -216,6 +252,14 @@ export function StudentManagement({ onViewFees }: { onViewFees?: (student: Stude
     setPhotoFile(null);
     setFormOpen(true);
   };
+
+  // "Add a student" on the Today page opens the form, once the classes are there to choose from.
+  const openFormRef = useRef(handoff?.view === 'add');
+  useEffect(() => {
+    if (!openFormRef.current || classes.length === 0) return;
+    openFormRef.current = false;
+    openCreateModal();
+  });
 
   const openEditModal = (st: Student) => {
     setEditing(st);
@@ -352,8 +396,9 @@ export function StudentManagement({ onViewFees }: { onViewFees?: (student: Stude
       const sb = requireSupabase();
       const { error } = await sb.from('students').delete().eq('id', confirmDeleteStudent.id);
       if (error) throw error;
-      notify('success', 'Student deleted', 'Student record removed.');
+      notify('success', 'Student deleted');
       setConfirmDeleteStudent(null);
+      if (profileStudent) window.history.back();
       await loadStudents();
     } catch (err) {
       notify('error', 'Action failed', err instanceof Error ? err.message : undefined);
@@ -370,6 +415,7 @@ export function StudentManagement({ onViewFees }: { onViewFees?: (student: Stude
       const { error } = await sb.from('students').update({ status: 'active' }).eq('id', st.id);
       if (error) throw error;
       notify('success', 'Student restored', `${st.first_name} ${st.last_name} is active again.`);
+      setProfileStudent((open) => (open?.id === st.id ? { ...open, status: 'active' } : open));
       if (statusFilter === 'archived' && students.length === 1) {
         setStatusFilter('active');
         setPage(1);
@@ -558,7 +604,7 @@ export function StudentManagement({ onViewFees }: { onViewFees?: (student: Stude
       notify(
         'success',
         'CSV import complete',
-        `${saved.length} student(s) imported${skippedExistingCount > 0 ? ` · ${skippedExistingCount} already existed and were skipped` : ''}.`
+        `${saved.length} student(s) imported${skippedExistingCount > 0 ? `, ${skippedExistingCount} already existed and were skipped` : ''}.`
       );
 
       // Register parents in the same step: one login per guardian email, linked to all of their children
@@ -776,7 +822,7 @@ export function StudentManagement({ onViewFees }: { onViewFees?: (student: Stude
         notify(
           'success',
           `${added} student${added === 1 ? '' : 's'} added`,
-          failed > 0 ? `${failed} failed — see details below.` : 'Admission numbers assigned automatically.'
+          failed > 0 ? `${failed} not added. Check the list.` : 'Each one has an admission number.'
         );
         await loadStudents();
       } else {
@@ -787,224 +833,191 @@ export function StudentManagement({ onViewFees }: { onViewFees?: (student: Stude
     }
   };
 
-  return (
-    <div>
-      <PageHeader
-        title="Students"
-        subtitle="Add students, search records, and manage class lists."
-        helpId="admin-add-student"
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <ActionMenu
-              title="More actions"
-              align="right"
-              label={
-                <>
-                  <span>More actions</span>
-                  <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
-                </>
-              }
+  const openBulk = () => {
+    setBulkText('');
+    setBulkResults(null);
+    setBulkCreateParents(false);
+    setBulkDefaultClassId(classFilter || classes[0]?.id || '');
+    setBulkOpen(true);
+  };
+  const levels = [...new Set(classes.map((c) => c.name))];
+  const arms = classes.filter((c) => c.name === levelFilter);
+  const filtersOn = (classFilter ? 1 : 0) + (statusFilter !== 'active' ? 1 : 0);
+  const people = `${totalCount} student${totalCount === 1 ? '' : 's'}`;
+  const armLabel = classes.find((c) => c.id === classFilter);
+  const listTitle = armLabel
+    ? `${armLabel.name} ${armLabel.arm}, ${people}`
+    : levelFilter
+    ? `${levelFilter}, ${people}`
+    : people;
+
+  const moreMenu = (trigger: string, label: React.ReactNode) => (
+    <ActionMenu title="Students" ariaLabel="More actions" triggerClassName={trigger} label={label}>
+      {(close) => (
+        <>
+          <ActionMenuItem icon={Users} onClick={() => { close(); openBulk(); }}>
+            Add several students
+          </ActionMenuItem>
+          <ActionMenuItem icon={Upload} onClick={() => { close(); setCsvModalOpen(true); }}>
+            Add students from a file (CSV)
+          </ActionMenuItem>
+          <ActionMenuItem icon={FileText} disabled={exportingFormat !== null} onClick={() => void handleExportStudents('pdf', close)}>
+            {exportingFormat === 'pdf' ? 'Getting the PDF...' : 'Download list as PDF'}
+          </ActionMenuItem>
+          <ActionMenuItem icon={FileSpreadsheet} disabled={exportingFormat !== null} onClick={() => void handleExportStudents('csv', close)}>
+            {exportingFormat === 'csv' ? 'Getting the file...' : 'Download list as CSV'}
+          </ActionMenuItem>
+          <ActionMenuItem icon={HelpCircle} onClick={() => { close(); openHelpArticle('admin-add-student'); }}>
+            How this works
+          </ActionMenuItem>
+        </>
+      )}
+    </ActionMenu>
+  );
+
+  const filterMenu = (
+    <ActionMenu
+      title="Filter students"
+      align="right"
+      panelClassName="sm:min-w-[260px]"
+      triggerClassName={textLink}
+      label={filtersOn ? `Filter (${filtersOn})` : 'Filter'}
+    >
+      {(close) => (
+        <div className="space-y-4 p-1">
+          {arms.length > 1 && (
+            <label className="label">
+              {levelFilter} arm
+              <select
+                value={classFilter}
+                onChange={(e) => { setClassFilter(e.target.value); setPage(1); }}
+                className="field mt-1.5"
+              >
+                <option value="">All of {levelFilter}</option>
+                {arms.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} {c.arm}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label className="label">
+            Show
+            <select
+              value={statusFilter}
+              onChange={(e) => { setStatusFilter(e.target.value as typeof statusFilter); setPage(1); }}
+              className="field mt-1.5"
             >
-              {(close) => (
-                <>
-                  <ActionMenuItem
-                    icon={Upload}
-                    onClick={() => {
-                      close();
-                      setCsvModalOpen(true);
-                    }}
-                  >
-                    Import students (CSV)
-                  </ActionMenuItem>
-                  <div className="my-1 border-t border-slate-100 pt-2">
-                    <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                      Export student list
-                    </p>
-                    <ActionMenuItem
-                      icon={FileText}
-                      disabled={exportingFormat !== null}
-                      onClick={() => void handleExportStudents('pdf', close)}
-                    >
-                      {exportingFormat === 'pdf' ? 'Exporting PDF...' : 'Download PDF'}
-                    </ActionMenuItem>
-                    <ActionMenuItem
-                      icon={FileSpreadsheet}
-                      disabled={exportingFormat !== null}
-                      onClick={() => void handleExportStudents('csv', close)}
-                    >
-                      {exportingFormat === 'csv' ? 'Exporting CSV...' : 'Download CSV'}
-                    </ActionMenuItem>
-                  </div>
-                </>
-              )}
-            </ActionMenu>
-            <button
-              type="button"
-              onClick={() => {
-                setBulkText('');
-                setBulkResults(null);
-                setBulkCreateParents(false);
-                setBulkDefaultClassId(classFilter || classes[0]?.id || '');
-                setBulkOpen(true);
-              }}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <Users className="h-4 w-4" />
-              <span>Add several students</span>
+              <option value="active">Active students</option>
+              {hasArchived && <option value="archived">Archived students</option>}
+              <option value="all">Everyone, including those who left</option>
+            </select>
+          </label>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button type="button" className={btnPlain} onClick={() => { setClassFilter(''); setStatusFilter('active'); setPage(1); }}>
+              Clear
             </button>
-            <button type="button" onClick={openCreateModal} className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700">
-              <Plus className="h-4 w-4" /><span>Add Student</span>
+            <button type="button" className={btnMain} onClick={close}>
+              Show list
             </button>
           </div>
+        </div>
+      )}
+    </ActionMenu>
+  );
+
+  const feeStatus = (st: Student) => {
+    const left = owed.get(st.id);
+    if (st.status !== 'active') return <span className="font-bold capitalize text-slate-600">{st.status}</span>;
+    if (left === undefined) return <span className="text-slate-600">No fee set</span>;
+    return left > 0 ? (
+      <span className="font-bold tabular-nums text-amber-700">Owes {formatNaira(left, symbol)}</span>
+    ) : (
+      <span className="font-bold text-emerald-700">Fees paid</span>
+    );
+  };
+  const classLabel = (st: Student) => (st.class ? `${st.class.name} ${st.class.arm}` : 'No class yet');
+  const searching = Boolean(search.trim() || levelFilter || classFilter || statusFilter !== 'active');
+
+  const listPage = (
+    <>
+      <PageHeader
+        title="Students"
+        subtitle={loading && students.length === 0 ? undefined : people}
+        barActions={moreMenu(barIcon, <MoreVertical className="h-6 w-6" />)}
+        actions={
+          <>
+            {moreMenu(btnPlain, <>More <ChevronDown className="h-4 w-4" /></>)}
+            <button type="button" onClick={openCreateModal} className={btnMain}>
+              <Plus className="h-5 w-5" />
+              Add a student
+            </button>
+          </>
         }
       />
-
-      {/* Filter Bar */}
-      <div className="mb-4 flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
-        <SearchInput
-          value={search}
-          onChange={(v) => {
-            setSearch(v);
-            setPage(1);
-          }}
-          placeholder="Search students"
-        />
-        <div className="flex flex-wrap items-center gap-2.5">
-          <ActionMenu
-            title="Filter students"
-            align="right"
-            panelClassName="sm:min-w-[260px]"
-            triggerClassName="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:min-h-[42px]"
-            label={
-              <>
-                <SlidersHorizontal className="h-3.5 w-3.5 text-slate-500" />
-                <span>Filters</span>
-                {(classFilter || statusFilter !== 'active') && (
-                  <span className="ml-0.5 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-brand px-1 text-[10px] font-bold text-white">
-                    {(classFilter ? 1 : 0) + (statusFilter !== 'active' ? 1 : 0)}
-                  </span>
-                )}
-              </>
-            }
-          >
-            {(close) => (
-              <div className="space-y-3 p-1">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-600">Class</label>
-                  <select
-                    value={classFilter}
-                    onChange={(e) => {
-                      setClassFilter(e.target.value);
-                      setPage(1);
-                    }}
-                    className="min-h-[44px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700"
-                  >
-                    <option value="">All Classes</option>
-                    {classes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} {c.arm}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <p className="mb-1 text-xs font-medium text-slate-600">Status</p>
-                  <div className="flex rounded-lg bg-slate-100 p-1">
-                    {(hasArchived ? (['active', 'archived', 'all'] as const) : (['active', 'all'] as const)).map((st) => (
-                      <button
-                        key={st}
-                        type="button"
-                        onClick={() => {
-                          setStatusFilter(st);
-                          setPage(1);
-                        }}
-                        className={`min-h-[38px] flex-1 rounded-md px-3 text-xs font-medium capitalize ${
-                          statusFilter === st ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-                        }`}
-                      >
-                        {st}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setClassFilter('');
-                      setStatusFilter('active');
-                      setPage(1);
-                    }}
-                    className="min-h-[40px] rounded-lg px-2 text-xs font-medium text-slate-600 hover:text-slate-900"
-                  >
-                    Reset
-                  </button>
-                  <button
-                    type="button"
-                    onClick={close}
-                    className="min-h-[40px] rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover"
-                  >
-                    Done
-                  </button>
-                </div>
-              </div>
-            )}
-          </ActionMenu>
-        </div>
-      </div>
+      <PageBand className="space-y-3">
+        <SearchInput wide value={search} onChange={(v) => { setSearch(v); setPage(1); }} placeholder="Name or admission number" />
+        {levels.length > 0 && (
+          <Chips
+            onBand
+            label="Class"
+            value={levelFilter}
+            options={[{ id: '', label: 'All' }, ...levels.map((l) => ({ id: l, label: l }))]}
+            onChange={(next) => { setLevelFilter(next); setClassFilter(''); setPage(1); }}
+          />
+        )}
+      </PageBand>
 
       {loadError ? (
         <ErrorState message={loadError} onRetry={loadStudents} />
-      ) : loading ? (
-        <SkeletonRows rows={6} cols={5} />
+      ) : loading && students.length === 0 ? (
+        <SkeletonRows rows={6} cols={2} />
+      ) : students.length === 0 && searching ? (
+        <EmptyState
+          icon={GraduationCap}
+          title="No student found"
+          description="Check the spelling, or look in all classes."
+          action={
+            <button
+              type="button"
+              className={btnPlain}
+              onClick={() => { setSearch(''); setLevelFilter(''); setClassFilter(''); setStatusFilter('active'); setPage(1); }}
+            >
+              Show all students
+            </button>
+          }
+        />
       ) : students.length === 0 ? (
         <EmptyState
           icon={GraduationCap}
-          title="No students added yet"
-          description="Register your first student or upload a whole class list from Excel/Google Sheets."
+          title="No students yet"
+          description="Add your first student, or add a whole class at once."
           helpId="admin-import-students"
           steps={[
-            'Make sure your classes exist first.',
-            'Add one pupil, paste up to 20 with "Add several students", or import a full CSV.',
-            'Include parent emails if you want logins created automatically.',
+            'Make your classes first.',
+            'Add one student, several at once, or a file from Excel or Google Sheets.',
+            'Put in the parent’s email if you want the app to make their login.',
           ]}
           action={
             <>
-              <button
-                type="button"
-                onClick={() => {
-                  setBulkText('');
-                  setBulkResults(null);
-                  setBulkCreateParents(false);
-                  setBulkDefaultClassId(classes[0]?.id || '');
-                  setBulkOpen(true);
-                }}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50"
-              >
-                <Users className="h-4 w-4" />
-                <span>Add several students</span>
+              <button type="button" onClick={openBulk} className={btnPlain}>
+                <Users className="h-5 w-5" />
+                Add several students
               </button>
-              <button
-                type="button"
-                onClick={() => setCsvModalOpen(true)}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50"
-              >
-                <Upload className="h-4 w-4" />
-                <span>Import CSV</span>
-              </button>
-              <button
-                type="button"
-                onClick={openCreateModal}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover"
-              >
-                <Plus className="h-4 w-4" />
-                <span>Add student</span>
+              <button type="button" onClick={() => setCsvModalOpen(true)} className={btnPlain}>
+                <Upload className="h-5 w-5" />
+                Use a file
               </button>
             </>
           }
         />
       ) : (
-        <div>
+        <div className={loading ? 'opacity-60' : ''}>
+          <div className="mb-1 flex items-center justify-between gap-3">
+            <h2 className="text-lg font-bold">{listTitle}</h2>
+            {filterMenu}
+          </div>
           <ResponsiveTable
             rows={students}
             rowKey={(st) => st.id}
@@ -1015,815 +1028,465 @@ export function StudentManagement({ onViewFees }: { onViewFees?: (student: Stude
                 header: 'Student',
                 mobileRole: 'primary',
                 render: (st) => (
-                  <div className="flex items-center gap-3">
-                    <Avatar name={`${st.first_name} ${st.last_name}`} src={st.photo_url} size="sm" />
-                    <div className="min-w-0">
-                      <p className="font-semibold text-slate-900">
+                  <span className="flex items-center gap-3">
+                    <Avatar name={`${st.first_name} ${st.last_name}`} src={st.photo_url} />
+                    <span className="min-w-0">
+                      <span className="block font-bold">
                         {st.first_name} {st.last_name}
-                      </p>
-                      <p className="hidden text-xs capitalize text-slate-500 md:block">{st.gender}</p>
-                    </div>
-                  </div>
-                ),
-              },
-              {
-                key: 'admission_number',
-                header: 'Admission No.',
-                mobileRole: 'secondary',
-                className: 'font-mono text-xs text-slate-700 tabular-nums',
-                render: (st) => <span className="font-mono text-xs text-slate-600">{st.admission_number}</span>,
-              },
-              {
-                key: 'class',
-                header: 'Class',
-                mobileRole: 'meta',
-                className: 'text-xs text-slate-700',
-                render: (st) => (
-                  <div className="flex flex-col items-end gap-0.5 md:items-start">
-                    <span className="text-xs font-semibold text-slate-800">
-                      {st.class ? `${st.class.name} ${st.class.arm}` : 'Unassigned'}
+                      </span>
+                      <span className="block text-sm font-normal text-slate-600 md:hidden">{classLabel(st)}</span>
                     </span>
-                    <span className="md:hidden">
-                      <StatusText
-                        tone={st.status === 'active' ? 'success' : 'neutral'}
-                        label={st.status === 'active' ? 'Active' : st.status}
-                      />
-                    </span>
-                  </div>
+                  </span>
                 ),
               },
+              { key: 'number', header: 'Number', mobileRole: 'hidden', render: (st) => st.admission_number },
+              { key: 'class', header: 'Class', mobileRole: 'hidden', render: classLabel },
               {
-                key: 'guardian',
-                header: 'Guardian Contact',
-                mobileRole: 'detail',
-                render: (st) => (
-                  <div>
-                    <p className="text-xs font-medium text-slate-800">{st.guardian_name || '—'}</p>
-                    <p className="text-[11px] text-slate-500">{st.guardian_phone || st.guardian_email || ''}</p>
-                  </div>
-                ),
-              },
-              {
-                key: 'gender',
-                header: 'Gender',
-                mobileRole: 'detail',
-                headerClassName: 'hidden',
-                className: 'hidden',
-                render: (st) => <span className="capitalize">{st.gender}</span>,
-              },
-              {
-                key: 'status',
-                header: 'Status',
+                key: 'parent',
+                header: 'Parent',
                 mobileRole: 'hidden',
                 render: (st) => (
-                  <StatusText
-                    tone={st.status === 'active' ? 'success' : 'neutral'}
-                    label={st.status === 'active' ? 'Active' : st.status}
-                  />
+                  <>
+                    <span className="block">{st.guardian_name || 'Not given'}</span>
+                    <span className="block text-slate-600">{st.guardian_phone || st.guardian_email || ''}</span>
+                  </>
                 ),
               },
-              {
-                key: 'actions',
-                header: 'Actions',
-                align: 'right',
-                mobileRole: 'actions',
-                render: (st) => (
-                  <div className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      onClick={() => setProfileStudent(st)}
-                      className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 md:h-9 md:w-9"
-                      title="View profile"
-                      aria-label={`View ${st.first_name} profile`}
-                    >
-                      <Eye className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEditModal(st)}
-                      className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-brand md:h-9 md:w-9"
-                      title="Edit student"
-                      aria-label={`Edit ${st.first_name}`}
-                    >
-                      <Edit3 className="h-4 w-4" />
-                    </button>
-                    {st.status === 'archived' && (
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={() => handleRestoreStudent(st)}
-                        className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 md:min-h-[36px]"
-                        title="Restore student"
-                        aria-label={`Restore ${st.first_name}`}
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        <span>Restore</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteStudent(st)}
-                      className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-600 md:h-9 md:w-9"
-                      title="Delete student"
-                      aria-label={`Delete ${st.first_name}`}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                ),
-              },
+              { key: 'fees', header: 'Fees', align: 'right', mobileRole: 'meta', render: feeStatus },
             ]}
           />
-          <Pagination page={page} pageSize={PAGE_SIZE} total={totalCount} onPageChange={setPage} />
+          <Pagination
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={totalCount}
+            onPageChange={(next) => { setPage(next); window.scrollTo(0, 0); }}
+          />
         </div>
+      )}
+      <StickyAction>
+        <button type="button" onClick={openCreateModal} className={btnMain}>
+          <Plus className="h-5 w-5" />
+          Add a student
+        </button>
+      </StickyAction>
+    </>
+  );
+
+  return (
+    <div>
+      {paying ? (
+        <RecordPayment
+          key={paying.id}
+          studentId={paying.id}
+          onClose={(saved) => {
+            setPaying(null);
+            if (saved) void loadStudents();
+          }}
+        />
+      ) : profileStudent ? (
+        <StudentPage
+          key={profileStudent.id}
+          student={profileStudent}
+          onClose={() => setProfileStudent(null)}
+          onRecordPayment={() => setPaying(profileStudent)}
+          onViewFees={onViewFees ? () => onViewFees(profileStudent) : undefined}
+          onEdit={() => openEditModal(profileStudent)}
+          onDelete={() => setConfirmDeleteStudent(profileStudent)}
+          onRestore={() => void handleRestoreStudent(profileStudent)}
+        />
+      ) : (
+        listPage
       )}
 
       {/* Create/Edit Student Modal */}
       <Modal
         open={formOpen}
         onClose={() => setFormOpen(false)}
-        title={editing ? 'Edit Student Record' : 'Register New Student'}
+        title={editing ? 'Change student details' : 'Add a student'}
         size="lg"
       >
-        <form onSubmit={handleSaveStudent} className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Admission Number</label>
-              <input
-                type="text"
-                readOnly
-                value={admissionNumber || 'Assigned when you save'}
-                aria-describedby="adm-auto-note"
-                className="mt-1 min-h-[42px] w-full cursor-not-allowed rounded-lg border border-slate-200 bg-slate-50 px-3 font-mono text-sm text-slate-600"
-              />
-              <p id="adm-auto-note" className="mt-1 text-[11px] text-slate-500">Generated by the portal. It cannot be edited.</p>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Class Arm</label>
-              <select
-                value={classId}
-                onChange={(e) => setClassId(e.target.value)}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
-              >
-                <option value="">Unassigned</option>
+        <form onSubmit={handleSaveStudent} className="space-y-6">
+          <div className="grid gap-5 sm:grid-cols-2">
+            <label className="block">
+              <span className="label">First name</span>
+              <input type="text" required value={firstName} onChange={(e) => setFirstName(e.target.value)} className="field mt-1.5" />
+            </label>
+            <label className="block">
+              <span className="label">Last name</span>
+              <input type="text" required value={lastName} onChange={(e) => setLastName(e.target.value)} className="field mt-1.5" />
+            </label>
+            <label className="block">
+              <span className="label">Class</span>
+              <select value={classId} onChange={(e) => setClassId(e.target.value)} className="field mt-1.5">
+                <option value="">Choose later</option>
                 {classes.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name} {c.arm}
                   </option>
                 ))}
               </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700">First Name</label>
-              <input
-                type="text"
-                required
-                value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Last Name</label>
-              <input
-                type="text"
-                required
-                value={lastName}
-                onChange={(e) => setLastName(e.target.value)}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Gender</label>
-              <select
-                value={gender}
-                onChange={(e) => setGender(e.target.value as 'male' | 'female')}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
-              >
-                <option value="female">Female</option>
-                <option value="male">Male</option>
+            </label>
+            <label className="block">
+              <span className="label">Boy or girl</span>
+              <select value={gender} onChange={(e) => setGender(e.target.value as 'male' | 'female')} className="field mt-1.5">
+                <option value="female">Girl</option>
+                <option value="male">Boy</option>
               </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Date of Birth</label>
-              <input
-                type="date"
-                value={dob}
-                onChange={(e) => setDob(e.target.value)}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
-              />
-            </div>
+            </label>
           </div>
 
-          <div className="border-t border-slate-200 pt-4">
-            <p className="mb-3 text-xs font-semibold text-slate-900">Guardian / Parent Contact</p>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700">Guardian Name</label>
-                <input
-                  type="text"
-                  value={guardianName}
-                  onChange={(e) => setGuardianName(e.target.value)}
-                  className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700">Phone</label>
-                <input
-                  type="tel"
-                  value={guardianPhone}
-                  onChange={(e) => setGuardianPhone(e.target.value)}
-                  className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700">Email</label>
-                <input
-                  type="email"
-                  value={guardianEmail}
-                  onChange={(e) => setGuardianEmail(e.target.value)}
-                  className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
-                />
-              </div>
+          <section className="border-t border-slate-200 pt-5">
+            <h3 className="text-lg font-bold">Parent or guardian</h3>
+            <div className="mt-3 grid gap-5 sm:grid-cols-2">
+              <label className="block sm:col-span-2">
+                <span className="label">Name</span>
+                <input type="text" value={guardianName} onChange={(e) => setGuardianName(e.target.value)} className="field mt-1.5" />
+              </label>
+              <label className="block">
+                <span className="label">Phone</span>
+                <input type="tel" value={guardianPhone} onChange={(e) => setGuardianPhone(e.target.value)} className="field mt-1.5" />
+              </label>
+              <label className="block">
+                <span className="label">Email</span>
+                <input type="email" value={guardianEmail} onChange={(e) => setGuardianEmail(e.target.value)} className="field mt-1.5" />
+              </label>
             </div>
             {!editing && (
-              <div className="mt-3 rounded-lg border border-slate-200 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-semibold text-slate-900">Other children of this parent</p>
-                    <p className="text-[11px] text-slate-500">Register brothers and sisters now. They share the guardian details above and one parent login.</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSiblings((prev) => [
-                        ...prev,
-                        { key: Math.random().toString(36).slice(2), firstName: '', lastName: lastName, gender: 'female', classId: classId, dob: '', admissionNumber: '' },
-                      ])
-                    }
-                    className="min-h-[36px] shrink-0 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    + Add child
-                  </button>
-                </div>
-                {siblings.map((r, idx) => {
-                  const update = (patch: Partial<SiblingDraft>) =>
-                    setSiblings((prev) => prev.map((x) => (x.key === r.key ? { ...x, ...patch } : x)));
-                  return (
-                    <div key={r.key} className="mt-3 rounded-lg bg-slate-50 p-3">
-                      <div className="mb-2 flex items-center justify-between">
-                        <p className="text-xs font-semibold text-slate-700">Child {idx + 2}</p>
-                        <button type="button" onClick={() => setSiblings((prev) => prev.filter((x) => x.key !== r.key))} className="text-xs font-medium text-red-600">
-                          Remove
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                        <input type="text" placeholder="First name" value={r.firstName} onChange={(e) => update({ firstName: e.target.value })} className="min-h-[42px] rounded-lg border border-slate-200 bg-white px-3 text-sm" />
-                        <input type="text" placeholder="Last name" value={r.lastName} onChange={(e) => update({ lastName: e.target.value })} className="min-h-[42px] rounded-lg border border-slate-200 bg-white px-3 text-sm" />
-                        <select value={r.gender} onChange={(e) => update({ gender: e.target.value as 'male' | 'female' })} className="min-h-[42px] rounded-lg border border-slate-200 bg-white px-3 text-sm">
-                          <option value="female">Female</option>
-                          <option value="male">Male</option>
-                        </select>
-                        <select value={r.classId} onChange={(e) => update({ classId: e.target.value })} className="min-h-[42px] rounded-lg border border-slate-200 bg-white px-3 text-sm">
-                          <option value="">No class yet</option>
-                          {classes.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name} {c.arm}
-                            </option>
-                          ))}
-                        </select>
-                        <input type="date" value={r.dob} onChange={(e) => update({ dob: e.target.value })} aria-label="Date of birth" className="min-h-[42px] rounded-lg border border-slate-200 bg-white px-3 text-sm" />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            {!editing && (
-              <div className="mt-3 rounded-lg bg-slate-50 p-3">
-                <label className="flex items-start gap-2 text-xs text-slate-700">
-                  <input type="checkbox" checked={createParentLogin} onChange={(e) => setCreateParentLogin(e.target.checked)} className="mt-0.5 h-4 w-4" />
+              <div className="mt-4">
+                <label className="flex min-h-[44px] cursor-pointer items-center gap-3.5">
+                  <input
+                    type="checkbox"
+                    checked={createParentLogin}
+                    onChange={(e) => setCreateParentLogin(e.target.checked)}
+                    className="h-6 w-6 shrink-0 accent-[var(--brand)]"
+                  />
                   <span>
-                    <span className="font-semibold text-slate-900">Create parent login now</span>
-                    <span className="block text-slate-500">The parent account is created and linked to this student in one step. Siblings with the same email share one login.</span>
+                    <span className="block font-bold">Make a login for this parent</span>
+                    <span className="block text-sm text-slate-600">They need an email. One login works for all their children.</span>
                   </span>
                 </label>
                 {createParentLogin && (
-                  <div className="mt-2">
-                    <label className="block text-xs font-medium text-slate-700">Temporary password (optional)</label>
+                  <label className="mt-3 block">
+                    <span className="label">Their first password</span>
                     <input
                       type="text"
                       minLength={8}
                       value={parentPassword}
                       onChange={(e) => setParentPassword(e.target.value)}
-                      placeholder="Leave blank to auto-generate"
-                      className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+                      placeholder="Leave empty and we will make one"
+                      data-no-voice
+                      className="field mt-1.5"
                     />
-                  </div>
+                  </label>
                 )}
               </div>
             )}
-          </div>
+          </section>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Home Address</label>
-              <input
-                type="text"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700">Student Passport Photo</label>
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                onChange={(e) => setPhotoFile(e.target.files?.[0] || null)}
-                className="mt-1 block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-blue-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-blue-700"
-              />
-            </div>
-          </div>
+          {!editing && (
+            <section className="border-t border-slate-200 pt-5">
+              <h3 className="text-lg font-bold">Brothers and sisters</h3>
+              {siblings.map((r, idx) => {
+                const update = (patch: Partial<SiblingDraft>) =>
+                  setSiblings((prev) => prev.map((x) => (x.key === r.key ? { ...x, ...patch } : x)));
+                return (
+                  <div key={r.key} className="mt-3 rounded-xl bg-slate-100 p-4">
+                    <div className="flex items-center justify-between">
+                      <p className="font-bold">Child {idx + 2}</p>
+                      <button
+                        type="button"
+                        onClick={() => setSiblings((prev) => prev.filter((x) => x.key !== r.key))}
+                        className="min-h-[44px] font-bold text-red-700 underline underline-offset-4"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <input type="text" placeholder="First name" aria-label="First name" value={r.firstName} onChange={(e) => update({ firstName: e.target.value })} className="field" />
+                      <input type="text" placeholder="Last name" aria-label="Last name" value={r.lastName} onChange={(e) => update({ lastName: e.target.value })} className="field" />
+                      <select aria-label="Boy or girl" value={r.gender} onChange={(e) => update({ gender: e.target.value as 'male' | 'female' })} className="field">
+                        <option value="female">Girl</option>
+                        <option value="male">Boy</option>
+                      </select>
+                      <select aria-label="Class" value={r.classId} onChange={(e) => update({ classId: e.target.value })} className="field">
+                        <option value="">Class later</option>
+                        {classes.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} {c.arm}
+                          </option>
+                        ))}
+                      </select>
+                      <label className="col-span-2 block">
+                        <span className="label">Date of birth</span>
+                        <input type="date" value={r.dob} onChange={(e) => update({ dob: e.target.value })} className="field mt-1.5" />
+                      </label>
+                    </div>
+                  </div>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() =>
+                  setSiblings((prev) => [
+                    ...prev,
+                    { key: Math.random().toString(36).slice(2), firstName: '', lastName: lastName, gender: 'female', classId: classId, dob: '', admissionNumber: '' },
+                  ])
+                }
+                className={`${btnPlain} btn-small mt-3`}
+              >
+                <Plus className="h-4 w-4" />
+                Add another child of this parent
+              </button>
+            </section>
+          )}
 
-          <div className="flex justify-end gap-2.5 border-t border-slate-200 pt-4">
-            <button
-              type="button"
-              onClick={() => setFormOpen(false)}
-              className="min-h-[42px] rounded-lg border border-slate-200 px-4 text-sm font-medium text-slate-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="min-h-[42px] rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
-            >
-              {saving ? 'Saving...' : editing ? 'Save Changes' : 'Register Student'}
-            </button>
-          </div>
+          <Fold title="More details" detail="Date of birth, address and photo" startOpen={Boolean(editing)}>
+            <div className="grid gap-5 sm:grid-cols-2">
+              <label className="block">
+                <span className="label">Date of birth</span>
+                <input type="date" value={dob} onChange={(e) => setDob(e.target.value)} className="field mt-1.5" />
+              </label>
+              <label className="block">
+                <span className="label">Admission number</span>
+                <input type="text" readOnly value={admissionNumber || 'Given when you save'} className="field mt-1.5" />
+              </label>
+              <label className="block sm:col-span-2">
+                <span className="label">Home address</span>
+                <input type="text" value={address} onChange={(e) => setAddress(e.target.value)} className="field mt-1.5" />
+              </label>
+              <div className="sm:col-span-2">
+                <PickFile label={photoFile ? 'Change photo' : 'Add a photo'} accept="image/jpeg,image/png,image/webp" onPick={setPhotoFile} />
+                {photoFile && <p className="mt-1.5 text-sm text-slate-600 [overflow-wrap:anywhere]">{photoFile.name}</p>}
+              </div>
+            </div>
+          </Fold>
+
+          <button type="submit" disabled={saving} className="btn-main w-full">
+            {saving ? 'Saving...' : editing ? 'Save changes' : 'Save student'}
+          </button>
         </form>
       </Modal>
 
-      {/* Profile Sheet Modal with Quick Actions */}
-      <Modal
-        open={Boolean(profileStudent)}
-        onClose={() => setProfileStudent(null)}
-        title="Student Profile"
-        size="md"
-      >
-        {profileStudent && (() => {
-          const waUrl = toWhatsAppUrl(profileStudent.guardian_phone);
-          const phoneHref = profileStudent.guardian_phone ? `tel:${profileStudent.guardian_phone.replace(/\s+/g, '')}` : null;
-          return (
-            <div className="space-y-4">
-              <div className="flex items-center gap-4">
-                <Avatar
-                  name={`${profileStudent.first_name} ${profileStudent.last_name}`}
-                  src={profileStudent.photo_url}
-                  size="lg"
-                />
-                <div className="min-w-0">
-                  <h3 className="text-lg font-bold text-slate-900">
-                    {profileStudent.first_name} {profileStudent.last_name}
-                  </h3>
-                  <p className="text-xs text-slate-600">
-                    <span className="font-mono">{profileStudent.admission_number}</span>
-                    {' · '}
-                    {profileStudent.class ? `${profileStudent.class.name} ${profileStudent.class.arm}` : 'Unassigned'}
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                {phoneHref ? (
-                  <a
-                    href={phoneHref}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                  >
-                    <Phone className="h-4 w-4 text-brand" />
-                    <span>Call guardian</span>
-                  </a>
-                ) : (
-                  <span className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-400">
-                    <Phone className="h-4 w-4" />
-                    <span>No phone</span>
-                  </span>
-                )}
-                {waUrl ? (
-                  <a
-                    href={waUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
-                  >
-                    <MessageCircle className="h-4 w-4" />
-                    <span>WhatsApp guardian</span>
-                  </a>
-                ) : (
-                  <span className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-400">
-                    <MessageCircle className="h-4 w-4" />
-                    <span>No WhatsApp</span>
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = profileStudent;
-                    setProfileStudent(null);
-                    openEditModal(target);
-                  }}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                >
-                  <Edit3 className="h-4 w-4 text-slate-600" />
-                  <span>Edit</span>
-                </button>
-                {onViewFees && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const target = profileStudent;
-                      setProfileStudent(null);
-                      onViewFees(target);
-                    }}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-brand px-3 text-xs font-semibold text-white hover:bg-brand-hover"
-                  >
-                    <Wallet className="h-4 w-4" />
-                    <span>View fees</span>
-                  </button>
-                )}
-              </div>
-
-              <dl className="grid grid-cols-2 gap-3 border-t border-slate-200 pt-4 text-xs">
-                <div>
-                  <dt className="text-slate-500">Gender</dt>
-                  <dd className="mt-0.5 font-medium capitalize text-slate-900">{profileStudent.gender}</dd>
-                </div>
-                <div>
-                  <dt className="text-slate-500">Date of Birth</dt>
-                  <dd className="mt-0.5 font-medium text-slate-900">{formatDate(profileStudent.date_of_birth)}</dd>
-                </div>
-                <div>
-                  <dt className="text-slate-500">Guardian</dt>
-                  <dd className="mt-0.5 font-medium text-slate-900">{profileStudent.guardian_name || '—'}</dd>
-                </div>
-                <div>
-                  <dt className="text-slate-500">Guardian Contact</dt>
-                  <dd className="mt-0.5 break-words font-medium text-slate-900">
-                    {profileStudent.guardian_phone || profileStudent.guardian_email || '—'}
-                  </dd>
-                </div>
-                <div className="col-span-2">
-                  <dt className="text-slate-500">Address</dt>
-                  <dd className="mt-0.5 font-medium text-slate-900">{profileStudent.address || '—'}</dd>
-                </div>
-              </dl>
-            </div>
-          );
-        })()}
-      </Modal>
-
-      {/* Bulk CSV Import Modal */}
-      <Modal
-        open={csvModalOpen}
-        onClose={() => setCsvModalOpen(false)}
-        title="Import Students via CSV"
-        subtitle="Columns: admission_number, first_name, last_name, gender, class, guardian_name, guardian_phone, guardian_email"
-        size="lg"
-      >
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+      {/* Add students from a file */}
+      <Modal open={csvModalOpen} onClose={() => setCsvModalOpen(false)} title="Add students from a file" size="lg">
+        <div className="space-y-6">
+          <section>
+            <h3 className="font-bold">1. Get the sheet and fill it in</h3>
+            <p className="mb-3 text-sm text-slate-600">Only the first name and last name must be filled. Write classes like JSS 1 A.</p>
+            <button type="button" onClick={handleDownloadCsvTemplate} className="btn-plain">
+              <Download className="h-5 w-5" />
+              Download the sheet
+            </button>
+          </section>
+          <section>
+            <h3 className="font-bold">2. Choose your file</h3>
+            <p className="mb-3 text-sm text-slate-600">Save it as a CSV file first. Students already in the app are left out.</p>
             <input
               type="file"
               accept=".csv,text/csv"
+              aria-label="Your file"
               onChange={handleCsvFileUpload}
-              className="block max-w-xs text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-blue-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-blue-700"
+              className="block w-full text-sm text-slate-600 file:mr-3 file:min-h-[48px] file:rounded-xl file:border-2 file:border-solid file:border-brand file:bg-white file:px-4 file:text-sm file:font-bold file:text-brand"
             />
-            <button
-              type="button"
-              onClick={handleDownloadCsvTemplate}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Download template</span>
-            </button>
-          </div>
-          <p className="text-[11px] leading-relaxed text-slate-500">
-            Required columns: <strong>first_name</strong>, <strong>last_name</strong>. Optional: admission_number (auto-filled if blank), gender (male/female), class (e.g. JSS 1 A), guardian_name, guardian_phone, guardian_email. Anything that already exists is skipped automatically.
-          </p>
-          <label className="flex items-start gap-2 text-xs text-slate-700">
-            <input type="checkbox" checked={csvCreateLogins} onChange={(e) => setCsvCreateLogins(e.target.checked)} className="mt-0.5 h-4 w-4" />
-            <span>Create parent logins for every row that has a guardian_email (siblings with the same email share one login)</span>
-          </label>
+          </section>
           {csvAnalysis.length > 0 && (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
-                <span className="font-semibold text-emerald-700">{validCsvRows.length} valid row(s) ready</span>
-                {csvAnalysis.length - validCsvRows.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-red-700">
-                      {csvAnalysis.length - validCsvRows.length} invalid row(s) will be skipped
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        downloadCsv(
-                          'students-import-errors.csv',
-                          ['row_number', 'first_name', 'last_name', 'class', 'guardian_email', 'issues'],
-                          csvAnalysis
-                            .filter((item) => !item.valid)
-                            .map((item) => [
-                              String(item.index + 2),
-                              item.row.first_name || '',
-                              item.row.last_name || '',
-                              item.row.class || '',
-                              item.row.guardian_email || '',
-                              item.issues.join('; '),
-                            ])
-                        )
-                      }
-                      className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2.5 text-[11px] font-semibold text-red-800 hover:bg-red-100"
-                    >
-                      <Download className="h-3 w-3" />
-                      <span>Download error list</span>
-                    </button>
-                  </div>
+            <section>
+              <h3 className="font-bold">3. Check the list</h3>
+              <p className="text-sm">
+                <span className="font-bold text-emerald-700">{validCsvRows.length} ready</span>
+                {csvAnalysis.length > validCsvRows.length && (
+                  <span className="font-bold text-red-700">, {csvAnalysis.length - validCsvRows.length} will be left out</span>
                 )}
-              </div>
-              <div className="max-h-60 overflow-auto rounded-lg border border-slate-200">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 font-semibold text-slate-600">
-                    <tr>
-                      <th className="px-3 py-2">Student</th>
-                      <th className="px-3 py-2">Class</th>
-                      <th className="px-3 py-2">Guardian</th>
-                      <th className="px-3 py-2">Validation</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {csvAnalysis.slice(0, 20).map((item) => (
-                      <tr key={item.index} className={item.valid ? '' : 'bg-red-50/50'}>
-                        <td className="px-3 py-2 font-medium text-slate-900">
-                          {item.row.first_name || '—'} {item.row.last_name || '—'}
-                        </td>
-                        <td className="px-3 py-2">
-                          {item.matchedClass ? `${item.matchedClass.name} ${item.matchedClass.arm}` : item.row.class || '—'}
-                        </td>
-                        <td className="px-3 py-2">{item.row.guardian_email || item.row.guardian_name || '—'}</td>
-                        <td className="px-3 py-2">
-                          {item.valid ? (
-                            <span className="font-semibold text-emerald-700">Ready</span>
-                          ) : (
-                            <span className="text-red-700">{item.issues.join('; ')}</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
+              </p>
+              {csvAnalysis.length > validCsvRows.length && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadCsv(
+                      'students-import-errors.csv',
+                      ['row_number', 'first_name', 'last_name', 'class', 'guardian_email', 'issues'],
+                      csvAnalysis
+                        .filter((item) => !item.valid)
+                        .map((item) => [
+                          String(item.index + 2),
+                          item.row.first_name || '',
+                          item.row.last_name || '',
+                          item.row.class || '',
+                          item.row.guardian_email || '',
+                          item.issues.join('; '),
+                        ])
+                    )
+                  }
+                  className="btn-plain btn-small mt-2"
+                >
+                  <Download className="h-4 w-4" />
+                  Download the ones to fix
+                </button>
+              )}
+              <ul className="mt-2 divide-y divide-slate-200 border-y border-slate-200">
+                {[...csvAnalysis.filter((i) => !i.valid), ...csvAnalysis.filter((i) => i.valid)].slice(0, 20).map((item) => (
+                  <li key={item.index} className="flex min-h-[52px] items-center justify-between gap-3 py-2">
+                    <span className="min-w-0">
+                      <span className="block font-bold">{`${item.row.first_name || ''} ${item.row.last_name || ''}`.trim() || 'No name'}</span>
+                      <span className="block text-sm text-slate-600">
+                        {item.matchedClass ? `${item.matchedClass.name} ${item.matchedClass.arm}` : item.row.class || 'No class'}
+                      </span>
+                    </span>
+                    <span className={`max-w-[50%] text-right text-sm font-bold ${item.valid ? 'text-emerald-700' : 'text-red-700'}`}>
+                      {item.valid ? 'Ready' : item.issues.join(', ')}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {csvAnalysis.length > 20 && <p className="mt-2 text-sm text-slate-600">And {csvAnalysis.length - 20} more.</p>}
+            </section>
           )}
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setCsvModalOpen(false)}
-              className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={validCsvRows.length === 0 || saving}
-              onClick={handleImportCsv}
-              className="min-h-[40px] rounded-lg bg-brand px-4 text-xs font-semibold text-white disabled:opacity-50"
-            >
-              {saving ? 'Importing...' : `Import ${validCsvRows.length} Valid Rows`}
-            </button>
-          </div>
+          <label className="flex min-h-[44px] cursor-pointer items-center gap-3.5">
+            <input
+              type="checkbox"
+              checked={csvCreateLogins}
+              onChange={(e) => setCsvCreateLogins(e.target.checked)}
+              className="h-6 w-6 shrink-0 accent-[var(--brand)]"
+            />
+            Make a login for each parent with an email
+          </label>
+          <button type="button" disabled={validCsvRows.length === 0 || saving} onClick={handleImportCsv} className="btn-main w-full">
+            {saving ? 'Adding...' : validCsvRows.length === 0 ? 'Add students' : `Add ${validCsvRows.length} ${validCsvRows.length === 1 ? 'student' : 'students'}`}
+          </button>
         </div>
       </Modal>
 
-      {/* Bulk Add Several Students Modal */}
-      <Modal
-        open={bulkOpen}
-        onClose={() => setBulkOpen(false)}
-        size="lg"
-        title={bulkResults ? 'Students added' : 'Add several students'}
-        subtitle={
-          bulkResults
-            ? 'Copy or download the new admission numbers for your records.'
-            : 'Paste one student per line: First name, Last name, Gender (male/female), Class (optional), Parent email (optional), Parent phone (optional) — up to 20 students.'
-        }
-      >
+      {/* Add several students */}
+      <Modal open={bulkOpen} onClose={() => setBulkOpen(false)} size="lg" title={bulkResults ? 'Students added' : 'Add several students'}>
         {!bulkResults ? (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
-              <span>Default class (used when a line leaves Class blank):</span>
-              <select
-                value={bulkDefaultClassId}
-                onChange={(e) => setBulkDefaultClassId(e.target.value)}
-                aria-label="Default class"
-                className="min-h-[36px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-800"
-              >
-                <option value="">Unassigned</option>
+          <div className="space-y-5">
+            <label className="block">
+              <span className="label">Class</span>
+              <select value={bulkDefaultClassId} onChange={(e) => setBulkDefaultClassId(e.target.value)} className="field mt-1.5">
+                <option value="">Choose later</option>
                 {classes.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name} {c.arm}
                   </option>
                 ))}
               </select>
-            </div>
-
-            <textarea
-              rows={6}
-              value={bulkText}
-              onChange={(e) => setBulkText(e.target.value)}
-              placeholder={`Chinedu, Okafor, male, JSS 1 A, parent@email.com, 08031234567\nAmina, Bello, female`}
-              className="w-full rounded-xl border border-slate-200 bg-white p-3 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15"
-            />
-
-            <label className="flex items-center gap-2 text-xs text-slate-700">
+            </label>
+            <label className="block">
+              <span className="label">One student on each line, up to 20</span>
+              <span className="block text-sm text-slate-600">First name, last name, male or female. You can add a class, parent email and parent phone after that.</span>
+              <textarea
+                rows={6}
+                value={bulkText}
+                onChange={(e) => setBulkText(e.target.value)}
+                placeholder={`Amina, Bello, female\nChinedu, Okafor, male, JSS 1 A, parent@email.com, 08031234567`}
+                className="field mt-1.5 w-full"
+              />
+            </label>
+            {rawBulkStudentLines.length > 20 && <p className="text-sm font-bold text-amber-700">Only the first 20 will be added.</p>}
+            {parsedBulkStudents.length > 0 && (
+              <ul className="divide-y divide-slate-200 border-y border-slate-200">
+                {parsedBulkStudents.map((row) => (
+                  <li key={row.index} className="flex min-h-[52px] items-center justify-between gap-3 py-2">
+                    <span className="min-w-0">
+                      <span className="block font-bold">{[row.firstName, row.lastName].filter(Boolean).join(' ') || 'No name'}</span>
+                      <span className="block text-sm text-slate-600">
+                        {row.classLabel}, {row.gender}
+                      </span>
+                    </span>
+                    <span className={`max-w-[50%] text-right text-sm font-bold ${row.valid ? 'text-emerald-700' : 'text-red-700'}`}>
+                      {row.valid ? 'Ready' : row.issues.join(', ')}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <label className="flex min-h-[44px] cursor-pointer items-center gap-3.5">
               <input
                 type="checkbox"
                 checked={bulkCreateParents}
                 onChange={(e) => setBulkCreateParents(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-brand focus:ring-brand"
+                className="h-6 w-6 shrink-0 accent-[var(--brand)]"
               />
-              <span>Also create parent portal logins for rows that include a parent email</span>
+              Make a login for each parent with an email
             </label>
-
-            {rawBulkStudentLines.length > 20 && (
-              <p className="text-xs font-medium text-amber-700">
-                Only the first 20 lines will be added in this batch ({rawBulkStudentLines.length} entered).
-              </p>
-            )}
-
-            {parsedBulkStudents.length > 0 && (
-              <div className="max-h-52 overflow-auto rounded-xl border border-slate-200">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 font-semibold text-slate-600">
-                    <tr>
-                      <th className="px-3 py-2">Student</th>
-                      <th className="px-3 py-2">Gender</th>
-                      <th className="px-3 py-2">Class</th>
-                      <th className="px-3 py-2">Parent</th>
-                      <th className="px-3 py-2">Check</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {parsedBulkStudents.map((row) => (
-                      <tr key={row.index} className={row.valid ? '' : 'bg-red-50/60'}>
-                        <td className="px-3 py-2 font-medium text-slate-900">
-                          {[row.firstName, row.lastName].filter(Boolean).join(' ') || '—'}
-                        </td>
-                        <td className="px-3 py-2 capitalize text-slate-700">{row.gender}</td>
-                        <td className="px-3 py-2 text-slate-700">{row.classLabel}</td>
-                        <td className="px-3 py-2 text-slate-600">
-                          {row.guardianEmail || row.guardianPhone || '—'}
-                        </td>
-                        <td className="px-3 py-2">
-                          {row.valid ? (
-                            <span className="font-semibold text-emerald-700">Ready</span>
-                          ) : (
-                            <span className="text-red-700">{row.issues.join(', ')}</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setBulkOpen(false)}
-                className="min-h-[42px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={bulkBusy || parsedBulkStudents.filter((l) => l.valid).length === 0}
-                onClick={() => void handleBulkCreateStudents()}
-                className="min-h-[42px] rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
-              >
-                {bulkBusy
-                  ? 'Adding students...'
-                  : `Add ${parsedBulkStudents.filter((l) => l.valid).length} student(s)`}
-              </button>
-            </div>
+            <button
+              type="button"
+              disabled={bulkBusy || parsedBulkStudents.every((l) => !l.valid)}
+              onClick={() => void handleBulkCreateStudents()}
+              className="btn-main w-full"
+            >
+              {bulkBusy ? 'Adding...' : `Add ${parsedBulkStudents.filter((l) => l.valid).length || ''} students`.replace('  ', ' ').replace('Add 1 students', 'Add 1 student')}
+            </button>
           </div>
         ) : (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-              <span>
-                {bulkResults.filter((r) => r.status === 'created').length} added ·{' '}
-                {bulkResults.filter((r) => r.status === 'failed').length} failed
-              </span>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const text = bulkResults
-                      .map((r) =>
-                        r.status === 'created'
-                          ? `${r.firstName} ${r.lastName} · ${r.admissionNumber} · ${r.classLabel}`
-                          : `${r.firstName} ${r.lastName} — Failed: ${r.error || 'Error'}`
-                      )
-                      .join('\n');
-                    try {
-                      await navigator.clipboard.writeText(text);
-                      notify('success', 'Student list copied');
-                    } catch {
-                      notify('error', 'Could not copy');
-                    }
-                  }}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                  <span>Copy all</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    downloadCsv(
-                      `new-students-${new Date().toISOString().slice(0, 10)}.csv`,
-                      ['First name', 'Last name', 'Admission number', 'Gender', 'Class', 'Parent email', 'Parent phone', 'Status'],
-                      bulkResults.map((r) => [
-                        r.firstName,
-                        r.lastName,
-                        r.admissionNumber,
-                        r.gender,
-                        r.classLabel,
-                        r.guardianEmail,
-                        r.guardianPhone,
-                        r.status,
-                      ])
+          <div className="space-y-5">
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={async () => {
+                  const text = bulkResults
+                    .map((r) =>
+                      r.status === 'created'
+                        ? `${r.firstName} ${r.lastName}, ${r.admissionNumber}, ${r.classLabel}`
+                        : `${r.firstName} ${r.lastName}, not added: ${r.error || 'something went wrong'}`
                     )
+                    .join('\n');
+                  try {
+                    await navigator.clipboard.writeText(text);
+                    notify('success', 'List copied');
+                  } catch {
+                    notify('error', 'Could not copy');
                   }
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Download CSV</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="max-h-72 space-y-2 overflow-auto">
-              {bulkResults.map((r, i) => (
-                <div
-                  key={`${r.admissionNumber}-${i}`}
-                  className={`rounded-xl border p-3 text-xs ${
-                    r.status === 'failed' ? 'border-red-200 bg-red-50/60' : 'border-slate-200 bg-white'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="font-semibold text-slate-900">
-                        {r.firstName} {r.lastName}{' '}
-                        {r.status === 'created' && (
-                          <span className="font-mono font-normal text-slate-500">({r.admissionNumber})</span>
-                        )}
-                      </p>
-                      <p className="mt-0.5 text-slate-600">
-                        {r.classLabel} · <span className="capitalize">{r.gender}</span>
-                        {r.guardianEmail ? ` · ${r.guardianEmail}` : ''}
-                      </p>
-                    </div>
-                    <StatusText
-                      tone={r.status === 'created' ? 'success' : 'danger'}
-                      label={r.status === 'created' ? 'Added' : 'Failed'}
-                    />
-                  </div>
-                  {r.status === 'failed' && r.error && (
-                    <p className="mt-1 text-red-700">{r.error}</p>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setBulkResults(null);
-                  setBulkText('');
                 }}
-                className="min-h-[40px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                className="btn-plain btn-small"
               >
-                Add more
+                <Copy className="h-4 w-4" />
+                Copy the list
               </button>
               <button
                 type="button"
-                onClick={() => setBulkOpen(false)}
-                className="min-h-[40px] rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover"
+                onClick={() =>
+                  downloadCsv(
+                    `new-students-${new Date().toISOString().slice(0, 10)}.csv`,
+                    ['First name', 'Last name', 'Admission number', 'Gender', 'Class', 'Parent email', 'Parent phone', 'Status'],
+                    bulkResults.map((r) => [
+                      r.firstName,
+                      r.lastName,
+                      r.admissionNumber,
+                      r.gender,
+                      r.classLabel,
+                      r.guardianEmail,
+                      r.guardianPhone,
+                      r.status,
+                    ])
+                  )
+                }
+                className="btn-plain btn-small"
               >
-                Done
+                <Download className="h-4 w-4" />
+                Download
               </button>
             </div>
+            <ul className="divide-y divide-slate-200 border-y border-slate-200">
+              {bulkResults.map((r, i) => (
+                <li key={`${r.admissionNumber}-${i}`} className="flex min-h-[56px] items-center justify-between gap-3 py-2">
+                  <span className="min-w-0">
+                    <span className="block font-bold">
+                      {r.firstName} {r.lastName}
+                    </span>
+                    <span className="block text-sm text-slate-600">
+                      {r.status === 'created' ? `${r.admissionNumber}, ${r.classLabel}` : r.error || 'Something went wrong'}
+                    </span>
+                  </span>
+                  <span className={`shrink-0 text-sm font-bold ${r.status === 'created' ? 'text-emerald-700' : 'text-red-700'}`}>
+                    {r.status === 'created' ? 'Added' : 'Not added'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <button type="button" onClick={() => setBulkOpen(false)} className="btn-main w-full">
+              Done
+            </button>
           </div>
         )}
       </Modal>
@@ -1836,13 +1499,13 @@ export function StudentManagement({ onViewFees }: { onViewFees?: (student: Stude
         onConfirm={handleDeleteStudent}
         destructive
         loading={saving}
-        title="Delete Student Record"
+        title="Delete this student?"
         message={
           confirmDeleteStudent
-            ? `Permanently remove ${confirmDeleteStudent.first_name} ${confirmDeleteStudent.last_name} and all linked attendance/score history?`
+            ? `${confirmDeleteStudent.first_name} ${confirmDeleteStudent.last_name}, with all their attendance and scores, will be gone for good.`
             : ''
         }
-        confirmLabel="Delete Permanently"
+        confirmLabel="Delete"
       />
     </div>
   );

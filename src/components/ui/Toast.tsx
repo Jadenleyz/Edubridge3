@@ -59,14 +59,14 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           <div
             key={t.id}
             role={t.type === 'error' ? 'alert' : 'status'}
-            className="pointer-events-auto flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-lg"
+            className="pointer-events-auto flex items-start gap-3 rounded-xl border border-slate-300 bg-white p-4 shadow-lg"
           >
             {t.type === 'success' && <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />}
             {t.type === 'error' && <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />}
-            {t.type === 'info' && <Info className="mt-0.5 h-5 w-5 shrink-0 text-blue-600" />}
+            {t.type === 'info' && <Info className="mt-0.5 h-5 w-5 shrink-0 text-slate-900" />}
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-slate-900">{t.title}</p>
-              {t.description && <p className="mt-0.5 text-xs text-slate-600">{t.description}</p>}
+              <p className="font-bold text-slate-900">{t.title}</p>
+              {t.description && <p className="text-sm text-slate-600">{t.description}</p>}
               {t.action && (
                 <button
                   type="button"
@@ -74,7 +74,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                     dismiss(t.id);
                     await t.action?.onClick();
                   }}
-                  className="mt-2 inline-flex min-h-[40px] items-center rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-700"
+                  className="btn-plain btn-small mt-2"
                 >
                   {t.action.label}
                 </button>

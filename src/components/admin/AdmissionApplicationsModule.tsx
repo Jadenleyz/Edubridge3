@@ -2,13 +2,11 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CalendarClock,
   Check,
-  CheckCircle2,
   ClipboardList,
-  Clock,
-  RefreshCw,
+  MessageCircle,
+  Phone,
   UserPlus,
   X,
-  XCircle,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { formatDate } from '../../lib/formatters';
@@ -16,19 +14,30 @@ import { provisionParentForStudents, type ParentLogin } from '../../lib/parentAc
 import { takeSearchHandoff } from '../../lib/searchHandoff';
 import { requireSupabase } from '../../lib/supabase';
 import type { AdmissionApplication, SchoolClass, Student } from '../../types/database';
+import { normalizeWhatsAppPhone } from '../../lib/sharePdf';
+import { PageBand, StickyAction, SubPage, useIsDesktop } from '../layout/Band';
+import { Chips } from '../ui/Chips';
+import { Fold } from '../ui/Fold';
+import { List, ListRow } from '../ui/ListRow';
 import {
+  ConfirmDialog,
   EmptyState,
   Modal,
   PageHeader,
   SearchInput,
   SkeletonRows,
-  StatCard,
-  StatusText,
 } from '../ui/Primitives';
 import { useToast } from '../ui/Toast';
 import { ParentLoginsModal } from './ParentLoginsModal';
 
-type FilterTab = 'active' | 'all';
+type FilterTab = 'pending' | 'visit_scheduled' | 'all';
+
+const STATUS: Record<AdmissionApplication['status'], { label: string; tone: 'neutral' | 'good' | 'warn' | 'bad' }> = {
+  pending: { label: 'New', tone: 'warn' },
+  visit_scheduled: { label: 'Visiting', tone: 'neutral' },
+  approved: { label: 'Accepted', tone: 'good' },
+  rejected: { label: 'Turned down', tone: 'bad' },
+};
 
 interface ChildApprovalDraft {
   first_name: string;
@@ -48,8 +57,11 @@ export function AdmissionApplicationsModule() {
   const [missingTable, setMissingTable] = useState(false);
   const [applications, setApplications] = useState<AdmissionApplication[]>([]);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
-  const [tab, setTab] = useState<FilterTab>('active');
+  const [tab, setTab] = useState<FilterTab>('pending');
   const [search, setSearch] = useState('');
+  const desktop = useIsDesktop();
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [declineTarget, setDeclineTarget] = useState<AdmissionApplication | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   // Approve & Create Account modal state
@@ -62,7 +74,6 @@ export function AdmissionApplicationsModule() {
 
   const loadData = useCallback(async () => {
     if (!activeSchool) return;
-    setLoading(true);
     setMissingTable(false);
     try {
       const sb = requireSupabase();
@@ -92,7 +103,7 @@ export function AdmissionApplicationsModule() {
 
       setClasses((clsRes.data as SchoolClass[]) || []);
     } catch (err) {
-      notify('error', 'Failed to load admission queries', err instanceof Error ? err.message : undefined);
+      notify('error', 'Applications did not load', err instanceof Error ? err.message : undefined);
     } finally {
       setLoading(false);
     }
@@ -110,23 +121,17 @@ export function AdmissionApplicationsModule() {
   const counts = useMemo(() => {
     let pending = 0;
     let visitScheduled = 0;
-    let approved = 0;
-    let rejected = 0;
     for (const a of applications) {
       if (a.status === 'pending') pending += 1;
       else if (a.status === 'visit_scheduled') visitScheduled += 1;
-      else if (a.status === 'approved') approved += 1;
-      else if (a.status === 'rejected') rejected += 1;
     }
-    return { pending, visitScheduled, approved, rejected };
+    return { pending, visitScheduled };
   }, [applications]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const base =
-      tab === 'active'
-        ? applications.filter((a) => a.status === 'pending' || a.status === 'visit_scheduled')
-        : applications;
+      tab === 'all' ? applications : applications.filter((a) => a.status === tab);
 
     if (!q) return base;
     return base.filter((a) => {
@@ -164,7 +169,7 @@ export function AdmissionApplicationsModule() {
       notify('success', successTitle, `${app.parent_name} (${app.reference_code})`);
       await loadData();
     } catch (err) {
-      notify('error', 'Update failed', err instanceof Error ? err.message : undefined);
+      notify('error', 'Nothing was changed', err instanceof Error ? err.message : undefined);
     } finally {
       setBusyId(null);
     }
@@ -199,11 +204,11 @@ export function AdmissionApplicationsModule() {
     e.preventDefault();
     if (!activeSchool || !approveTarget) return;
     if (tempPassword.trim() && tempPassword.trim().length < 8) {
-      notify('error', 'Password too short', 'Use at least 8 characters, or leave blank to auto-generate.');
+      notify('error', 'Password too short', 'Use 8 letters or more, or leave it empty.');
       return;
     }
     if (childDrafts.some((c) => !c.admission_number.trim())) {
-      notify('error', 'Admission number required', 'Enter an admission number for every child.');
+      notify('error', 'Type an admission number for every child');
       return;
     }
 
@@ -271,267 +276,67 @@ export function AdmissionApplicationsModule() {
       setApproveTarget(null);
       setLoginsResult([login]);
       if (login.status === 'failed') {
-        notify('info', 'Students enrolled, login needs attention', login.error || 'Check parent account provisioning.');
+        notify('info', 'Child added, but the parent’s account was not made', login.error || 'Add the parent on the Parents page.');
       } else {
         notify(
           'success',
-          'Admission approved & account created',
-          `${savedStudents.length} student(s) enrolled and parent login ready.`
+          savedStudents.length === 1 ? 'Child accepted' : 'Children accepted',
+          'The parent’s account is ready.'
         );
       }
       await loadData();
     } catch (err) {
-      notify('error', 'Approval failed', err instanceof Error ? err.message : undefined);
+      notify('error', 'The child was not accepted', err instanceof Error ? err.message : undefined);
     } finally {
       setSavingApproval(false);
     }
   };
 
-  const statusTone = (status: AdmissionApplication['status']) => {
-    if (status === 'approved') return { tone: 'success' as const, label: 'Approved & Enrolled' };
-    if (status === 'visit_scheduled') return { tone: 'info' as const, label: 'Visit Scheduled' };
-    if (status === 'rejected') return { tone: 'danger' as const, label: 'Declined' };
-    return { tone: 'warning' as const, label: 'Pending Review' };
-  };
+  const closeApplication = useCallback(() => setOpenId(null), []);
+  const childNames = (app: AdmissionApplication) =>
+    (app.children || []).map((c) => `${c.first_name} ${c.last_name}`.trim()).join(', ') || 'No child named';
 
-  return (
-    <div>
-      <PageHeader
-        title="Admissions"
-        subtitle="Review applications, arrange school visits and admit new students."
-        actions={
-          <button
-            type="button"
-            onClick={loadData}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>Refresh</span>
-          </button>
-        }
+  const dialogs = (
+    <>
+      <ConfirmDialog
+        open={Boolean(declineTarget)}
+        onClose={() => setDeclineTarget(null)}
+        onConfirm={() => {
+          if (declineTarget) void handleStatusChange(declineTarget, 'rejected', 'Application turned down');
+          setDeclineTarget(null);
+        }}
+        title="Say no to this application?"
+        message={`${declineTarget ? childNames(declineTarget) : ''} will not be added. You can still read the application under All.`}
+        confirmLabel="Say no"
+        destructive
       />
 
-      {missingTable ? (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
-          <p className="font-semibold">Admissions database migration required</p>
-          <p className="mt-1 text-xs leading-relaxed">
-            Run <span className="font-mono font-semibold">supabase/migrations/0001_complete_setup.sql</span> in
-            your Supabase SQL Editor to enable online admission queries and approval provisioning.
-          </p>
-        </div>
-      ) : (
-        <>
-          <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <StatCard
-              label="Pending Review"
-              value={counts.pending}
-              meta="Awaiting school visit / review"
-              icon={Clock}
-              tone={counts.pending > 0 ? 'amber' : 'slate'}
-            />
-            <StatCard
-              label="Visit Scheduled"
-              value={counts.visitScheduled}
-              meta="In physical enrollment"
-              icon={CalendarClock}
-              tone="blue"
-            />
-            <StatCard
-              label="Approved & Enrolled"
-              value={counts.approved}
-              meta="Parent accounts created"
-              icon={CheckCircle2}
-              tone="emerald"
-            />
-            <StatCard
-              label="Declined"
-              value={counts.rejected}
-              meta="Not admitted"
-              icon={XCircle}
-              tone="slate"
-            />
-          </div>
-
-          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="inline-flex rounded-lg bg-slate-100 p-1">
-              <button
-                type="button"
-                onClick={() => setTab('active')}
-                className={`min-h-[38px] rounded-md px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                  tab === 'active' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Pending &amp; Visit ({counts.pending + counts.visitScheduled})
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab('all')}
-                className={`min-h-[38px] rounded-md px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                  tab === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                All Applications ({applications.length})
-              </button>
-            </div>
-
-            <SearchInput
-              value={search}
-              onChange={setSearch}
-              placeholder="Search reference, parent, child..."
-            />
-          </div>
-
-          {loading ? (
-            <SkeletonRows rows={5} cols={4} />
-          ) : filtered.length === 0 ? (
-            <EmptyState
-              icon={ClipboardList}
-              title={tab === 'active' ? 'No pending admission queries' : 'No admission queries yet'}
-              description="Parents can submit admission queries from the Admissions page on the school website. Approved applications automatically enroll children and create parent logins."
-            />
-          ) : (
-            <div className="space-y-4">
-              {filtered.map((app) => {
-                const st = statusTone(app.status);
-                const isBusy = busyId === app.id;
-                const canAction = app.status === 'pending' || app.status === 'visit_scheduled';
-
-                return (
-                  <div key={app.id} className="rounded-xl border border-slate-200 bg-white p-5">
-                    <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2.5 text-xs">
-                          <span className="font-mono font-bold text-slate-900 tabular-nums">
-                            {app.reference_code}
-                          </span>
-                          <span aria-hidden="true" className="text-slate-300">·</span>
-                          <StatusText tone={st.tone} label={st.label} />
-                          <span aria-hidden="true" className="text-slate-300">·</span>
-                          <span className="text-slate-500">Submitted {formatDate(app.created_at)}</span>
-                        </div>
-                        <h3 className="mt-1.5 text-base font-bold text-slate-900">
-                          {app.parent_name}{' '}
-                          <span className="text-xs font-normal text-slate-500">({app.relationship})</span>
-                        </h3>
-                        <p className="mt-0.5 text-xs text-slate-600">
-                          {app.parent_email} · {app.parent_phone}
-                          {app.address ? ` · ${app.address}` : ''}
-                        </p>
-                      </div>
-
-                      {canAction && (
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          {app.status === 'pending' && (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                handleStatusChange(app, 'visit_scheduled', 'Visit marked as scheduled')
-                              }
-                              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-                            >
-                              <CalendarClock className="h-3.5 w-3.5" />
-                              <span>Mark Visit Scheduled</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => openApproveModal(app)}
-                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                            <span>Approve &amp; Create Account</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleStatusChange(app, 'rejected', 'Application declined')}
-                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                            <span>Decline</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="mt-4">
-                      <p className="text-xs font-semibold text-slate-500">
-                        Applying Children ({app.children?.length || 0})
-                      </p>
-                      <div className="mt-2 grid gap-3 sm:grid-cols-2">
-                        {(app.children || []).map((child, idx) => (
-                          <div key={idx} className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs">
-                            <p className="font-semibold text-slate-900">
-                              {child.first_name} {child.last_name}
-                            </p>
-                            <p className="mt-0.5 text-slate-600">
-                              {child.desired_class} · <span className="capitalize">{child.gender}</span>
-                              {child.date_of_birth ? ` · DOB ${formatDate(child.date_of_birth)}` : ''}
-                            </p>
-                            {child.previous_school && (
-                              <p className="mt-1 text-slate-500">Previous school: {child.previous_school}</p>
-                            )}
-                            {child.notes && <p className="mt-1 text-slate-500">Notes: {child.notes}</p>}
-                          </div>
-                        ))}
-                      </div>
-                      {app.admin_notes && (
-                        <p className="mt-3 text-xs text-slate-600">
-                          <span className="font-semibold text-slate-700">Admin note:</span> {app.admin_notes}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </>
-      )}
-
-      {/* Approve & Create Parent Account Modal */}
       <Modal
         open={Boolean(approveTarget)}
         onClose={() => setApproveTarget(null)}
         size="lg"
-        title="Approve Admission & Create Parent Account"
-        subtitle={
-          approveTarget
-            ? `${approveTarget.parent_name} (${approveTarget.parent_email}) · ${approveTarget.reference_code}`
-            : undefined
-        }
+        title={approveTarget && approveTarget.children?.length > 1 ? 'Accept these children' : 'Accept this child'}
+        subtitle="This adds them to your students and makes the parent’s account."
       >
         {approveTarget && (
-          <form onSubmit={handleApproveAndCreateAccount} className="space-y-4">
-            <p className="text-xs leading-relaxed text-slate-600">
-              Confirm the assigned class arm and admission number for each child. Approving will enroll the student(s)
-              and create the Parent Portal account for <span className="font-semibold">{approveTarget.parent_email}</span>.
-            </p>
-
-            <div className="space-y-3">
-              {childDrafts.map((child, idx) => (
-                <div key={idx} className="rounded-lg border border-slate-200 bg-slate-50 p-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs font-bold text-slate-900">
-                      {child.first_name} {child.last_name}
-                    </p>
-                    <span className="text-xs text-slate-500">Requested: {child.desired_class}</span>
-                  </div>
-                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <form onSubmit={handleApproveAndCreateAccount} className="space-y-5">
+            {childDrafts.map((child, idx) => {
+              const change = (next: Partial<ChildApprovalDraft>) =>
+                setChildDrafts((prev) => prev.map((row, rIdx) => (rIdx === idx ? { ...row, ...next } : row)));
+              return (
+                <fieldset key={idx} className="rounded-xl bg-slate-100 p-4">
+                  <legend className="sr-only">
+                    {child.first_name} {child.last_name}
+                  </legend>
+                  <p className="text-lg font-bold">
+                    {child.first_name} {child.last_name}
+                  </p>
+                  <p className="text-sm text-slate-600">Parent asked for {child.desired_class}</p>
+                  <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <label className="block">
-                      <span className="block text-xs font-medium text-slate-700">Assign Class Arm</span>
-                      <select
-                        value={child.class_id}
-                        onChange={(e) =>
-                          setChildDrafts((prev) =>
-                            prev.map((row, rIdx) => (rIdx === idx ? { ...row, class_id: e.target.value } : row))
-                          )
-                        }
-                        className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 text-xs"
-                      >
-                        <option value="">Unassigned</option>
+                      <span className="label">Class</span>
+                      <select value={child.class_id} onChange={(e) => change({ class_id: e.target.value })} className="field mt-1.5 w-full">
+                        <option value="">Choose later</option>
                         {classes.map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.name} {c.arm}
@@ -540,74 +345,214 @@ export function AdmissionApplicationsModule() {
                       </select>
                     </label>
                     <label className="block">
-                      <span className="block text-xs font-medium text-slate-700">Admission Number</span>
+                      <span className="label">Admission number</span>
                       <input
                         type="text"
                         required
                         value={child.admission_number}
-                        onChange={(e) =>
-                          setChildDrafts((prev) =>
-                            prev.map((row, rIdx) =>
-                              rIdx === idx ? { ...row, admission_number: e.target.value } : row
-                            )
-                          )
-                        }
-                        className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs"
+                        onChange={(e) => change({ admission_number: e.target.value })}
+                        className="field mt-1.5 w-full"
                       />
                     </label>
                   </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                </fieldset>
+              );
+            })}
+            <Fold title="More details" detail="You can leave these empty">
               <label className="block">
-                <span className="block text-xs font-medium text-slate-700">
-                  Temporary Parent Password (optional)
-                </span>
+                <span className="label">Parent’s first password (8 letters or more)</span>
                 <input
                   type="text"
+                  autoComplete="off"
                   minLength={8}
                   value={tempPassword}
                   onChange={(e) => setTempPassword(e.target.value)}
-                  placeholder="Leave blank to auto-generate"
-                  className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
+                  placeholder="We make one if this is empty"
+                  className="field mt-1.5 w-full"
                 />
               </label>
               <label className="block">
-                <span className="block text-xs font-medium text-slate-700">Office Notes (optional)</span>
+                <span className="label">Office note</span>
                 <input
                   type="text"
                   value={adminNotes}
                   onChange={(e) => setAdminNotes(e.target.value)}
-                  placeholder="Documents verified in office"
-                  className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 px-3 text-sm"
+                  placeholder="Birth certificate seen"
+                  className="field mt-1.5 w-full"
                 />
               </label>
-            </div>
-
-            <div className="flex justify-end gap-2.5 border-t border-slate-200 pt-4">
-              <button
-                type="button"
-                onClick={() => setApproveTarget(null)}
-                className="min-h-[42px] rounded-lg border border-slate-200 px-4 text-xs font-medium text-slate-700"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={savingApproval}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
-              >
-                <UserPlus className="h-4 w-4" />
-                <span>{savingApproval ? 'Enrolling & Creating...' : 'Approve & Create Account'}</span>
-              </button>
-            </div>
+            </Fold>
+            <button type="submit" disabled={savingApproval} className="btn-main w-full">
+              <UserPlus className="h-5 w-5" />
+              <span>{savingApproval ? 'Adding' : 'Accept and make account'}</span>
+            </button>
           </form>
         )}
       </Modal>
 
       <ParentLoginsModal logins={loginsResult} onClose={() => setLoginsResult(null)} />
+    </>
+  );
+
+  const shown = openId ? applications.find((a) => a.id === openId) : undefined;
+  if (shown) {
+    const open = shown.status === 'pending' || shown.status === 'visit_scheduled';
+    const busy = busyId === shown.id;
+    const acceptButton = (
+      <button type="button" disabled={busy} onClick={() => openApproveModal(shown)} className="btn-main">
+        <Check className="h-5 w-5" />
+        Accept
+      </button>
+    );
+    return (
+      <SubPage key={shown.id} id={`application:${shown.id}`} onClose={closeApplication}>
+        <PageHeader
+          title="Application"
+          subtitle={shown.reference_code}
+          barActions={null}
+          actions={open ? acceptButton : undefined}
+        />
+        <PageBand>
+          <p className="text-2xl font-bold">{STATUS[shown.status].label}</p>
+          <p className="mt-0.5 text-white/80">Sent {formatDate(shown.created_at)}</p>
+        </PageBand>
+
+        <div className="lg:grid lg:grid-cols-2 lg:gap-x-12">
+          <section>
+            <h2 className="text-xl font-bold">{(shown.children?.length || 0) > 1 ? 'Children' : 'Child'}</h2>
+            <ul className="divide-y divide-slate-200">
+              {(shown.children || []).map((child, idx) => (
+                <li key={idx} className="py-3.5">
+                  <p className="text-base font-bold">
+                    {child.first_name} {child.last_name}
+                  </p>
+                  <p className="text-sm text-slate-600">
+                    {[
+                      `For ${child.desired_class}`,
+                      child.gender === 'male' ? 'boy' : child.gender === 'female' ? 'girl' : '',
+                      child.date_of_birth ? `born ${formatDate(child.date_of_birth)}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(', ')}
+                  </p>
+                  {child.previous_school && <p className="text-sm text-slate-600">Last school: {child.previous_school}</p>}
+                  {child.notes && <p className="mt-2 rounded-xl bg-slate-100 p-4">{child.notes}</p>}
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          <section className="mt-6 lg:mt-0">
+            <h2 className="text-xl font-bold">Parent</h2>
+            <p className="mt-3 text-base font-bold">{shown.parent_name}</p>
+            <p className="text-sm text-slate-600 [overflow-wrap:anywhere]">
+              {[shown.relationship, shown.parent_phone, shown.parent_email, shown.address].filter(Boolean).join(', ')}
+            </p>
+            <div className="mt-3 grid grid-cols-2 gap-2.5">
+              <a href={`tel:${shown.parent_phone}`} className="btn-plain">
+                <Phone className="h-5 w-5" />
+                Call
+              </a>
+              <a
+                href={`https://wa.me/${normalizeWhatsAppPhone(shown.parent_phone) || ''}`}
+                target="_blank"
+                rel="noreferrer"
+                className="btn-plain"
+              >
+                <MessageCircle className="h-5 w-5" />
+                WhatsApp
+              </a>
+            </div>
+            {shown.admin_notes && <p className="mt-4 rounded-xl bg-slate-100 p-4">Office note: {shown.admin_notes}</p>}
+          </section>
+        </div>
+
+        {open && (
+          <div className="mt-8 flex flex-col gap-2.5 lg:flex-row">
+            {shown.status === 'pending' && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleStatusChange(shown, 'visit_scheduled', 'Marked as visiting')}
+                className="btn-plain"
+              >
+                <CalendarClock className="h-5 w-5" />
+                The parent is coming to visit
+              </button>
+            )}
+            <button type="button" disabled={busy} onClick={() => setDeclineTarget(shown)} className="btn-plain btn-red">
+              <X className="h-5 w-5" />
+              Say no
+            </button>
+          </div>
+        )}
+        {open && <StickyAction>{acceptButton}</StickyAction>}
+        {dialogs}
+      </SubPage>
+    );
+  }
+
+  const tabs: Array<{ id: FilterTab; label: string }> = [
+    { id: 'pending', label: `New (${counts.pending})` },
+    { id: 'visit_scheduled', label: `Visiting (${counts.visitScheduled})` },
+    { id: 'all', label: 'All' },
+  ];
+
+  return (
+    <div>
+      <PageHeader title="Admissions" />
+      {desktop ? (
+        <div className="mb-5">
+          <Chips label="Show" value={tab} options={tabs} onChange={setTab} />
+        </div>
+      ) : (
+        <PageBand>
+          <Chips label="Show" value={tab} options={tabs} onChange={setTab} onBand />
+        </PageBand>
+      )}
+
+      {missingTable ? (
+        <p className="rounded-xl bg-amber-50 p-4 text-amber-950">
+          Admissions are not ready for this school yet. Ask the person who set up your app to finish the database setup.
+        </p>
+      ) : loading ? (
+        <SkeletonRows rows={5} cols={4} />
+      ) : applications.length === 0 ? (
+        <EmptyState
+          icon={ClipboardList}
+          title="No applications yet"
+          description="Parents apply on your school’s website. Their applications show here."
+        />
+      ) : (
+        <>
+          {applications.length > 6 && (
+            <div className="mb-3">
+              <SearchInput value={search} onChange={setSearch} placeholder="Child, parent or number" />
+            </div>
+          )}
+          {filtered.length === 0 ? (
+            <p className="rounded-xl bg-slate-100 p-4 text-slate-700">
+              {search.trim() ? 'No application matches.' : tab === 'pending' ? 'No new applications.' : 'No one is coming to visit.'}
+            </p>
+          ) : (
+            <List columns>
+              {filtered.map((app) => (
+                <ListRow
+                  key={app.id}
+                  icon={UserPlus}
+                  highlight={app.status === 'pending'}
+                  title={childNames(app)}
+                  detail={`${[...new Set((app.children || []).map((c) => c.desired_class))].join(', ')}. ${app.parent_name}, ${formatDate(app.created_at)}`}
+                  side={tab === 'all' ? STATUS[app.status].label : undefined}
+                  sideTone={STATUS[app.status].tone}
+                  onClick={() => setOpenId(app.id)}
+                />
+              ))}
+            </List>
+          )}
+        </>
+      )}
+      {dialogs}
     </div>
   );
 }

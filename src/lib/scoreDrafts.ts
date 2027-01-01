@@ -22,6 +22,31 @@ export function hasAnyScore(cell?: ScoreDraftCell | null): boolean {
   return cell.ca1 !== null || cell.ca2 !== null || cell.exam !== null;
 }
 
+export function isScoreComplete(cell?: ScoreDraftCell | null): boolean {
+  return Boolean(cell) && cell!.ca1 !== null && cell!.ca2 !== null && cell!.exam !== null;
+}
+
+export function isTooHigh(raw: string, max: number): boolean {
+  return Number(raw) > max;
+}
+
+/**
+ * A saved row as it shows in the boxes. The database stores an empty box as 0, so until the scores
+ * are handed in a lone 0 shows as empty again. A row that is all zeros is a real zero.
+ */
+export function cellFromSaved(row: {
+  ca1_score?: number | string | null;
+  ca2_score?: number | string | null;
+  exam_score?: number | string | null;
+  is_submitted?: boolean | null;
+}): ScoreDraftCell {
+  const locked = Boolean(row.is_submitted);
+  const nums = [row.ca1_score, row.ca2_score, row.exam_score].map((v) => Number(v ?? 0));
+  const keepZeros = locked || nums.every((n) => n === 0);
+  const [ca1, ca2, exam] = nums.map((n) => (n === 0 && !keepZeros ? null : n));
+  return { ca1, ca2, exam, locked };
+}
+
 export function cellTotal(cell?: ScoreDraftCell | null): number | null {
   if (!hasAnyScore(cell)) return null;
   return (cell?.ca1 ?? 0) + (cell?.ca2 ?? 0) + (cell?.exam ?? 0);

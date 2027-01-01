@@ -1,25 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
-  Award,
-  Check,
   CheckCircle2,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
   ClipboardList,
   Clock,
   FileText,
-  LayoutGrid,
   Printer,
-  RefreshCw,
-  Search,
   Send,
+  SlidersHorizontal,
   Sparkles,
-  Table2,
-  TrendingUp,
-  Users,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { calculateGrade, formatAverage, formatDateTime, formatScore } from '../../lib/formatters';
@@ -35,7 +25,10 @@ import type {
 } from '../../types/database';
 import { ReportSheetContent } from '../shared/PrintViews';
 import { ExportButton } from '../ui/ExportButton';
-import { ConfirmDialog, EmptyState, Modal, PageHeader, SkeletonRows } from '../ui/Primitives';
+import { Meter, PageBand, StickyAction, useIsDesktop } from '../layout/Band';
+import { barIcon, btnMain, btnPlain, textLink } from '../ui/buttons';
+import { List, ListRow } from '../ui/ListRow';
+import { Avatar, ConfirmDialog, EmptyState, Modal, PageHeader, SearchInput, SkeletonRows } from '../ui/Primitives';
 import { useToast } from '../ui/Toast';
 
 export interface ClassResultSubmissionRow {
@@ -80,32 +73,6 @@ function remarkSuggestionsForAverage(avg: number): string[] {
     'Has the potential to improve significantly with extra revision and support.',
     'Please schedule time for supervised homework and review key topics.',
   ];
-}
-
-function statusPillClasses(status: 'draft' | 'submitted' | 'published') {
-  if (status === 'published') return 'border-emerald-200 bg-emerald-50 text-emerald-800';
-  if (status === 'submitted') return 'border-blue-200 bg-blue-50 text-blue-800';
-  return 'border-amber-200 bg-amber-50 text-amber-800';
-}
-
-function statusPillLabel(status: 'draft' | 'submitted' | 'published') {
-  if (status === 'published') return 'Published';
-  if (status === 'submitted') return 'Submitted';
-  return 'Draft';
-}
-
-function gradeBadgeClasses(avg: number | null, passMark: number): string {
-  if (avg === null) return 'border-slate-200 bg-slate-50 text-slate-500';
-  if (avg >= 75) return 'border-emerald-200 bg-emerald-50 text-emerald-800';
-  if (avg >= passMark) return 'border-blue-200 bg-blue-50 text-blue-800';
-  return 'border-rose-200 bg-rose-50 text-rose-800';
-}
-
-function scoreCellClasses(score: number | null, passMark: number): string {
-  if (score === null) return 'text-slate-300';
-  if (score >= 75) return 'font-semibold text-emerald-700';
-  if (score < passMark) return 'font-semibold text-rose-700 bg-rose-50/60';
-  return 'text-slate-800';
 }
 
 function ordinal(n: number | null | undefined): string {
@@ -158,12 +125,9 @@ export function ClassResultsSheet({
   onSelectStudent,
   readOnly = false,
 }: ClassResultsSheetProps) {
-  const [viewMode, setViewMode] = useState<'table' | 'cards'>(() =>
-    typeof window !== 'undefined' && window.innerWidth < 768 ? 'cards' : 'table'
-  );
+  const desktop = useIsDesktop();
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<'rank' | 'lowest' | 'name'>('rank');
-  const [showMissingDetails, setShowMissingDetails] = useState(false);
 
   const cardByStudent = useMemo(() => {
     const map = new Map<string, ReportCard>();
@@ -269,8 +233,8 @@ export function ClassResultsSheet({
     return (
       <EmptyState
         icon={ClipboardList}
-        title="No active students in this class"
-        description="Once active students are enrolled in this class, their compiled scores will appear here."
+        title="No students in this class yet"
+        description="Their results will show here."
       />
     );
   }
@@ -286,335 +250,155 @@ export function ClassResultsSheet({
   const canClickRow = Boolean(onSelectStudent || onEditRemark);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       {missingBySubject.length > 0 && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-3.5 text-xs text-amber-950">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-start gap-2.5">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-              <p className="font-semibold">
-                {missingBySubject.length} subject{missingBySubject.length === 1 ? '' : 's'} ha
-                {missingBySubject.length === 1 ? 's' : 've'} missing scores ({totalMissingEntries} total)
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowMissingDetails((prev) => !prev)}
-              className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-amber-300 bg-white/80 px-2.5 text-[11px] font-semibold text-amber-900 hover:bg-white"
-            >
-              <span>{showMissingDetails ? 'Hide details' : 'Show details'}</span>
-              {showMissingDetails ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-            </button>
-          </div>
-          {showMissingDetails && (
-            <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-amber-200/70 pt-2.5">
-              {missingBySubject.map((m) => (
-                <span
-                  key={m.subject.id}
-                  className="rounded-md border border-amber-200 bg-white px-2.5 py-1 text-[11px] font-medium text-amber-950 tabular-nums"
-                >
-                  {m.subject.name}: <strong>{m.missing}</strong> missing
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
+        <details className="rounded-xl bg-amber-50 px-4 py-3 text-amber-950">
+          <summary className="min-h-[28px] cursor-pointer font-bold">
+            {totalMissingEntries} score{totalMissingEntries === 1 ? '' : 's'} missing in {missingBySubject.length} subject
+            {missingBySubject.length === 1 ? '' : 's'}
+          </summary>
+          <ul className="mt-2 space-y-1 text-sm">
+            {missingBySubject.map((m) => (
+              <li key={m.subject.id} className="flex justify-between gap-3">
+                <span>{m.subject.name}</span>
+                <strong>
+                  {m.missing} student{m.missing === 1 ? '' : 's'}
+                </strong>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
 
-      {/* Single clean toolbar row */}
-      <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative flex-1 sm:max-w-xs">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search student or admission no."
-            className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs text-slate-900 outline-none focus:border-brand focus:bg-white focus:ring-2 focus:ring-brand/15"
-          />
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-[160px] flex-1 sm:max-w-sm">
+          <SearchInput value={query} onChange={setQuery} placeholder="Find a student" wide />
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Sort students"
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as 'rank' | 'lowest' | 'name')}
-            className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700"
-          >
-            <option value="rank">Highest average</option>
-            <option value="lowest">Lowest first</option>
-            <option value="name">Name (A–Z)</option>
-          </select>
-
-          <div className="inline-flex rounded-lg bg-slate-100 p-1">
-            <button
-              type="button"
-              onClick={() => setViewMode('table')}
-              className={`inline-flex min-h-[32px] items-center gap-1 rounded-md px-2.5 text-xs font-semibold ${
-                viewMode === 'table' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-              }`}
-            >
-              <Table2 className="h-3.5 w-3.5" />
-              <span>Table</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('cards')}
-              className={`inline-flex min-h-[32px] items-center gap-1 rounded-md px-2.5 text-xs font-semibold ${
-                viewMode === 'cards' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-              }`}
-            >
-              <LayoutGrid className="h-3.5 w-3.5" />
-              <span>Cards</span>
-            </button>
-          </div>
-
-          <ExportButton
-            label="Export"
-            title={`${classLabel} · ${examTitle}`}
-            filename={`results-${classLabel.toLowerCase().replace(/\s+/g, '-')}-${examTitle
-              .toLowerCase()
-              .replace(/\s+/g, '-')}`}
-            load={buildExport}
-          />
-        </div>
+        <select
+          aria-label="Order"
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as 'rank' | 'lowest' | 'name')}
+          className="field !w-auto"
+        >
+          <option value="rank">Highest first</option>
+          <option value="lowest">Lowest first</option>
+          <option value="name">By name</option>
+        </select>
       </div>
 
-      {canClickRow && (
-        <p className="text-[11px] font-medium text-slate-500">
-          Tap any student to view their full report card and add or update a remark.
-        </p>
-      )}
-
       {filteredStudents.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-200 bg-white p-8 text-center">
-          <p className="text-sm font-semibold text-slate-800">No matching students</p>
-          <button
-            type="button"
-            onClick={() => setQuery('')}
-            className="mt-3 min-h-[36px] rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-          >
-            Clear search
-          </button>
-        </div>
-      ) : viewMode === 'table' ? (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                <tr>
-                  <th className="sticky left-0 z-10 min-w-[175px] border-r border-slate-200 bg-slate-50 px-3.5 py-3">
-                    Student
-                  </th>
-                  {activeSubjects.map((subj) => (
-                    <th key={subj.id} className="whitespace-nowrap px-2.5 py-3 text-center" title={subj.name}>
-                      {subj.code || subj.name.slice(0, 6)}
-                    </th>
-                  ))}
-                  <th className="whitespace-nowrap bg-slate-50 px-3 py-3 text-right font-bold text-slate-800">
-                    Total
-                  </th>
-                  <th className="whitespace-nowrap bg-slate-50 px-3 py-3 text-right font-bold text-slate-800">
-                    Avg
-                  </th>
-                  {showRankings && (
-                    <th className="whitespace-nowrap bg-slate-50 px-3 py-3 text-center font-bold text-slate-800">
-                      Pos
-                    </th>
-                  )}
-                  <th className="whitespace-nowrap bg-slate-50 px-3 py-3 text-center font-bold text-slate-800">
-                    Grade
-                  </th>
-                  {canClickRow && (
-                    <th className="whitespace-nowrap bg-slate-50 px-3 py-3 text-right">Report</th>
-                  )}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredStudents.map((st) => {
-                  const rc = cardByStudent.get(st.id) || null;
-                  const avg = rc ? Number(rc.average_score) : null;
-                  const grade = avg !== null ? calculateGrade(avg, gradingScale).grade : '—';
-                  const hasRemark = Boolean(
-                    readOnly ? rc?.principal_remark : rc?.class_teacher_remark
-                  );
-                  return (
-                    <tr
-                      key={st.id}
-                      onClick={canClickRow && rc ? () => handleOpenRow(st, rc) : undefined}
-                      className={`transition ${
-                        canClickRow && rc ? 'cursor-pointer hover:bg-blue-50/50' : 'hover:bg-slate-50/70'
-                      }`}
-                    >
-                      <td className="sticky left-0 z-10 border-r border-slate-100 bg-white px-3.5 py-2.5">
-                        <p className="font-semibold text-slate-900">
-                          {st.first_name} {st.last_name}
-                        </p>
-                        <p className="font-mono text-[10px] text-slate-400">{st.admission_number}</p>
-                      </td>
-                      {activeSubjects.map((subj) => {
-                        const sc = scoreLookup.get(`${st.id}:${subj.id}`);
-                        const val = sc ? Number(sc.total_score) : null;
-                        return (
-                          <td
-                            key={subj.id}
-                            className={`px-2.5 py-2.5 text-center tabular-nums ${scoreCellClasses(val, passMark)}`}
-                          >
-                            {sc ? formatScore(sc.total_score) : '—'}
-                          </td>
-                        );
-                      })}
-                      <td className="px-3 py-2.5 text-right font-semibold text-slate-900 tabular-nums">
-                        {rc ? formatScore(rc.total_obtained) : '—'}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-bold text-brand tabular-nums">
-                        {avg !== null ? formatAverage(avg) : '—'}
-                      </td>
-                      {showRankings && (
-                        <td className="px-3 py-2.5 text-center font-medium text-slate-700 tabular-nums">
-                          {rc?.class_position ? ordinal(rc.class_position) : '—'}
-                        </td>
-                      )}
-                      <td className="px-3 py-2.5 text-center">
-                        <span
-                          className={`inline-flex min-w-[28px] items-center justify-center rounded-md border px-1.5 py-0.5 text-[11px] font-bold ${gradeBadgeClasses(
-                            avg,
-                            passMark
-                          )}`}
-                        >
-                          {grade}
-                        </span>
-                      </td>
-                      {canClickRow && (
-                        <td className="px-3 py-2.5 text-right">
-                          {rc ? (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleOpenRow(st, rc);
-                              }}
-                              className={`min-h-[34px] whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-semibold ${
-                                hasRemark
-                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                                  : 'border-brand/30 bg-blue-50 text-brand hover:bg-blue-100'
-                              }`}
-                            >
-                              {hasRemark ? 'View & edit' : 'View & remark'}
-                            </button>
-                          ) : (
-                            <span className="text-slate-300">—</span>
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <p className="text-slate-600">No student matches “{query}”.</p>
+      ) : !desktop ? (
+        <List>
           {filteredStudents.map((st) => {
             const rc = cardByStudent.get(st.id) || null;
             const avg = rc ? Number(rc.average_score) : null;
-            const grade = avg !== null ? calculateGrade(avg, gradingScale).grade : '—';
-            const hasRemark = Boolean(
-              readOnly ? rc?.principal_remark : rc?.class_teacher_remark
-            );
+            const name = `${st.first_name} ${st.last_name}`;
+            const hasRemark = Boolean(readOnly ? rc?.principal_remark : rc?.class_teacher_remark);
             return (
-              <div
+              <ListRow
                 key={st.id}
-                onClick={canClickRow && rc ? () => handleOpenRow(st, rc) : undefined}
-                role={canClickRow && rc ? 'button' : undefined}
-                tabIndex={canClickRow && rc ? 0 : undefined}
-                onKeyDown={
-                  canClickRow && rc
-                    ? (e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          handleOpenRow(st, rc);
-                        }
-                      }
-                    : undefined
+                lead={<Avatar name={name} src={st.photo_url} />}
+                title={name}
+                detail={
+                  rc
+                    ? [showRankings && rc.class_position ? `${ordinal(rc.class_position)} in class` : '', hasRemark ? 'comment written' : 'no comment yet']
+                        .filter(Boolean)
+                        .join(', ')
+                        .replace(/^./, (c) => c.toUpperCase())
+                    : 'No result yet'
                 }
-                className={`rounded-xl border border-slate-200 bg-white p-4 transition ${
-                  canClickRow && rc ? 'cursor-pointer hover:border-brand/40 hover:shadow-sm' : ''
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-bold text-slate-900">
-                      {st.first_name} {st.last_name}
-                    </p>
-                    <p className="font-mono text-[11px] text-slate-500">{st.admission_number}</p>
-                  </div>
-                  <div className="shrink-0 text-right tabular-nums">
-                    <p className="text-base font-bold text-brand">
-                      {avg !== null ? formatAverage(avg) : '—'}
-                    </p>
-                    <span
-                      className={`mt-0.5 inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${gradeBadgeClasses(
-                        avg,
-                        passMark
-                      )}`}
-                    >
-                      Grade {grade}
-                      {showRankings && rc?.class_position ? ` · ${ordinal(rc.class_position)}` : ''}
+                side={
+                  avg !== null ? (
+                    <span className={`text-base ${avg < passMark ? 'text-red-700' : 'text-slate-900'}`}>
+                      {formatAverage(avg)}
+                      <span className="block text-sm font-normal text-slate-600">{calculateGrade(avg, gradingScale).grade}</span>
                     </span>
-                  </div>
-                </div>
-                <div className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
-                  {activeSubjects.map((subj) => {
-                    const sc = scoreLookup.get(`${st.id}:${subj.id}`);
-                    const val = sc ? Number(sc.total_score) : null;
-                    return (
-                      <div key={subj.id} className="flex items-center justify-between gap-2 rounded px-1 py-0.5">
-                        <span className="truncate text-slate-600">{subj.name}</span>
-                        <span className={`tabular-nums ${scoreCellClasses(val, passMark)}`}>
-                          {sc ? formatScore(sc.total_score) : '—'}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-                <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 text-xs">
-                  <span className="text-slate-600 tabular-nums">
-                    Total: <strong className="text-slate-900">{rc ? formatScore(rc.total_obtained) : '—'}</strong>
-                  </span>
-                  {canClickRow && rc && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleOpenRow(st, rc);
-                      }}
-                      className={`min-h-[36px] rounded-lg border px-3 text-[11px] font-semibold ${
-                        hasRemark
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                          : 'border-brand/30 bg-blue-50 text-brand hover:bg-blue-100'
-                      }`}
-                    >
-                      {hasRemark ? 'View & edit' : 'View & remark'}
-                    </button>
-                  )}
-                </div>
-                {rc?.class_teacher_remark && (
-                  <p className="mt-2 rounded-lg bg-slate-50 px-2.5 py-2 text-[11px] text-slate-700">
-                    <span className="font-semibold">Form teacher:</span> {rc.class_teacher_remark}
-                  </p>
-                )}
-                {readOnly && rc?.principal_remark && (
-                  <p className="mt-1.5 rounded-lg bg-blue-50/50 px-2.5 py-2 text-[11px] text-slate-700">
-                    <span className="font-semibold">Principal:</span> {rc.principal_remark}
-                  </p>
-                )}
-              </div>
+                  ) : undefined
+                }
+                onClick={canClickRow && rc ? () => handleOpenRow(st, rc) : undefined}
+              />
             );
           })}
+        </List>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-left text-[15px]">
+            <thead className="border-b-2 border-brand text-sm">
+              <tr>
+                <th className="sticky left-0 z-10 min-w-[190px] bg-white py-3 pr-3">Student</th>
+                {activeSubjects.map((subj) => (
+                  <th key={subj.id} className="whitespace-nowrap px-2.5 py-3 text-center" title={subj.name}>
+                    {subj.code || subj.name.slice(0, 6)}
+                  </th>
+                ))}
+                <th className="px-3 py-3 text-right">Total</th>
+                <th className="px-3 py-3 text-right">Average</th>
+                {showRankings && <th className="px-3 py-3 text-center">Position</th>}
+                <th className="px-3 py-3 text-center">Grade</th>
+                {canClickRow && <th className="py-3 pl-3 text-right">Comment</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {filteredStudents.map((st) => {
+                const rc = cardByStudent.get(st.id) || null;
+                const avg = rc ? Number(rc.average_score) : null;
+                const hasRemark = Boolean(readOnly ? rc?.principal_remark : rc?.class_teacher_remark);
+                const open = canClickRow && rc ? () => handleOpenRow(st, rc) : undefined;
+                return (
+                  <tr key={st.id} onClick={open} className={open ? 'group cursor-pointer hover:bg-slate-50' : ''}>
+                    <td className="sticky left-0 z-10 bg-white py-3 pr-3 font-bold group-hover:bg-slate-50">
+                      {st.first_name} {st.last_name}
+                    </td>
+                    {activeSubjects.map((subj) => {
+                      const sc = scoreLookup.get(`${st.id}:${subj.id}`);
+                      const val = sc ? Number(sc.total_score) : null;
+                      return (
+                        <td
+                          key={subj.id}
+                          className={`px-2.5 py-3 text-center tabular-nums ${val !== null && val < passMark ? 'font-bold text-red-700' : ''}`}
+                        >
+                          {sc ? formatScore(sc.total_score) : ''}
+                        </td>
+                      );
+                    })}
+                    <td className="px-3 py-3 text-right tabular-nums">{rc ? formatScore(rc.total_obtained) : ''}</td>
+                    <td className="px-3 py-3 text-right font-bold tabular-nums">{avg !== null ? formatAverage(avg) : ''}</td>
+                    {showRankings && (
+                      <td className="px-3 py-3 text-center tabular-nums">{rc?.class_position ? ordinal(rc.class_position) : ''}</td>
+                    )}
+                    <td className="px-3 py-3 text-center font-bold">{avg !== null ? calculateGrade(avg, gradingScale).grade : ''}</td>
+                    {canClickRow && (
+                      <td className="py-2 pl-3 text-right">
+                        {rc ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenRow(st, rc);
+                            }}
+                            className="btn-plain btn-small whitespace-nowrap"
+                          >
+                            {hasRemark ? 'Open' : 'Write comment'}
+                          </button>
+                        ) : (
+                          <span className="text-sm text-slate-600">No result yet</span>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
+      <ExportButton
+        label="Download"
+        title={`${classLabel}, ${examTitle}`}
+        filename={`results-${classLabel.toLowerCase().replace(/\s+/g, '-')}-${examTitle.toLowerCase().replace(/\s+/g, '-')}`}
+        load={buildExport}
+      />
     </div>
   );
 }
@@ -636,7 +420,7 @@ export function ClassResultsPage({
     () => (initialClassId && formClasses.some((c) => c.id === initialClassId) ? initialClassId : formClasses[0]?.id || '')
   );
   const [selectedExamId, setSelectedExamId] = useState(() => exams[0]?.id || '');
-  const [activeView, setActiveView] = useState<'results' | 'remarks' | 'submit'>('results');
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [compiling, setCompiling] = useState(false);
@@ -651,9 +435,7 @@ export function ClassResultsPage({
   const [submission, setSubmission] = useState<ClassResultSubmissionRow | null>(null);
 
   const [remarkDrafts, setRemarkDrafts] = useState<Record<string, string>>({});
-  const [remarkSearch, setRemarkSearch] = useState('');
   const [savingRemarkId, setSavingRemarkId] = useState<string | null>(null);
-  const [savedRemarkIds, setSavedRemarkIds] = useState<Set<string>>(() => new Set());
   const [activeReportCardId, setActiveReportCardId] = useState<string | null>(null);
   const autoCompiledKeyRef = useRef<string>('');
 
@@ -825,14 +607,9 @@ export function ClassResultsPage({
         prev.map((row) => (row.id === rc.id ? { ...row, class_teacher_remark: nextRemark || null } : row))
       );
       setRemarkDrafts((prev) => ({ ...prev, [rc.id]: nextRemark }));
-      setSavedRemarkIds((prev) => {
-        const next = new Set(prev);
-        next.add(rc.id);
-        return next;
-      });
       return true;
     } catch (err) {
-      notify('error', 'Could not save remark', err instanceof Error ? err.message : undefined);
+      notify('error', 'Comment not saved', err instanceof Error ? err.message : undefined);
       return false;
     } finally {
       setSavingRemarkId(null);
@@ -864,18 +641,9 @@ export function ClassResultsPage({
       setReportCards((prev) =>
         prev.map((row) => (updatedMap.has(row.id) ? { ...row, class_teacher_remark: updatedMap.get(row.id)! } : row))
       );
-      setSavedRemarkIds((prev) => {
-        const next = new Set(prev);
-        updatedMap.forEach((_, id) => next.add(id));
-        return next;
-      });
-      notify(
-        'success',
-        'Remarks filled',
-        `Added suggested remarks for ${blanks.length} student${blanks.length === 1 ? '' : 's'}. You can edit any box anytime.`
-      );
+      notify('success', `${blanks.length} comment${blanks.length === 1 ? '' : 's'} filled in`, 'Tap a student to change one.');
     } catch (err) {
-      notify('error', 'Could not auto-fill remarks', err instanceof Error ? err.message : undefined);
+      notify('error', 'Could not fill in the comments', err instanceof Error ? err.message : undefined);
     } finally {
       setAutoFilling(false);
     }
@@ -915,16 +683,6 @@ export function ClassResultsPage({
   );
 
   const blankRemarksCount = Math.max(0, reportCards.length - remarksDoneCount);
-  const remarksPercent = reportCards.length > 0 ? Math.round((remarksDoneCount / reportCards.length) * 100) : 0;
-
-  const filteredReportCards = useMemo(() => {
-    const q = remarkSearch.trim().toLowerCase();
-    if (!q) return reportCards;
-    return reportCards.filter((rc) => {
-      const hay = `${rc.student?.first_name || ''} ${rc.student?.last_name || ''} ${rc.student?.admission_number || ''}`.toLowerCase();
-      return hay.includes(q);
-    });
-  }, [remarkSearch, reportCards]);
 
   const activeReportIndex = useMemo(
     () => (activeReportCardId ? reportCards.findIndex((rc) => rc.id === activeReportCardId) : -1),
@@ -976,9 +734,9 @@ export function ClassResultsPage({
 
       setSubmission(data as ClassResultSubmissionRow);
       setConfirmBlankOpen(false);
-      notify('success', 'Submitted to admin', 'Your class results are now waiting for admin to publish.');
+      notify('success', 'Results sent', 'The school office will check them and share them with parents.');
     } catch (err) {
-      notify('error', 'Could not submit results', err instanceof Error ? err.message : undefined);
+      notify('error', 'Results not sent', err instanceof Error ? err.message : undefined);
     } finally {
       setSubmitting(false);
     }
@@ -988,8 +746,8 @@ export function ClassResultsPage({
     return (
       <EmptyState
         icon={FileText}
-        title="No form class assigned"
-        description="Only form teachers assigned to a class can compile, write remarks, and submit class results."
+        title="You are not a form teacher yet"
+        description="Form teachers check their class results here. Ask the school office if you should have a class."
       />
     );
   }
@@ -998,559 +756,272 @@ export function ClassResultsPage({
     return (
       <EmptyState
         icon={FileText}
-        title="No examinations yet"
-        description="Your school administrator has not created an examination for this term yet."
+        title="No exam yet"
+        description="The school office has not added an exam for this term."
       />
     );
   }
 
   const classLabel = activeClass ? `${activeClass.name} ${activeClass.arm}`.trim() : 'Class';
-  const examTitle = activeExam?.title || 'Examination';
+  const examTitle = activeExam?.title || 'Exam';
+  const remarkFor = (rc: ReportCard) => remarkDrafts[rc.id] ?? '';
+  const sendButton = !loading && !isLocked && reportCards.length > 0 && (
+    <button
+      type="button"
+      disabled={submitting}
+      onClick={() => {
+        if (blankRemarksCount > 0 || missingSubjectsCount > 0) setConfirmBlankOpen(true);
+        else void handleSubmitToAdmin();
+      }}
+      className={btnMain}
+    >
+      <Send className="h-5 w-5" />
+      {submitting ? 'Sending...' : 'Send to the school office'}
+    </button>
+  );
 
   return (
-    <div className={!isLocked && activeView === 'submit' ? 'pb-24' : ''}>
+    <div>
       <PageHeader
-        title="Class Results"
-        subtitle={`${classLabel} · Tap any student to view their report card and add remarks.`}
+        title={`${classLabel} results`}
+        subtitle={examTitle}
+        barActions={
+          <button type="button" aria-label="Choose class and exam" onClick={() => setPickerOpen(true)} className={barIcon}>
+            <SlidersHorizontal className="h-6 w-6" />
+          </button>
+        }
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold ${statusPillClasses(
-                status
-              )}`}
-            >
-              {status === 'published' ? (
-                <CheckCircle2 className="h-3.5 w-3.5" />
-              ) : (
-                <Clock className="h-3.5 w-3.5" />
-              )}
-              <span>{statusPillLabel(status)}</span>
-            </span>
-            {!isLocked && (
-              <button
-                type="button"
-                disabled={compiling || loading}
-                onClick={() => void loadClassResultsData(selectedClassId, selectedExamId, true)}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${compiling ? 'animate-spin' : ''}`} />
-                <span>{compiling ? 'Refreshing...' : 'Refresh'}</span>
-              </button>
-            )}
-          </div>
+          <>
+            <button type="button" onClick={() => setPickerOpen(true)} className={btnPlain}>
+              <SlidersHorizontal className="h-5 w-5" />
+              {formClasses.length > 1 ? 'Change class or exam' : 'Change exam'}
+            </button>
+            {sendButton}
+          </>
         }
       />
 
-      {/* Pickers */}
-      <div className="mb-4 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4">
-        {formClasses.length > 1 && (
-          <div className="min-w-[160px] flex-1 sm:flex-initial">
-            <label className="mb-1 block text-xs font-medium text-slate-600" htmlFor="cr-class-select">
-              Class
-            </label>
-            <select
-              id="cr-class-select"
-              value={selectedClassId}
-              onChange={(e) => {
-                setSelectedClassId(e.target.value);
-                setActiveView('results');
-              }}
-              className="min-h-[44px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800"
-            >
-              {formClasses.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} {c.arm}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-        <div className="min-w-[200px] flex-1 sm:max-w-sm">
-          <label className="mb-1 block text-xs font-medium text-slate-600" htmlFor="cr-exam-select">
-            Examination
-          </label>
-          <select
-            id="cr-exam-select"
-            value={selectedExamId}
-            onChange={(e) => {
-              setSelectedExamId(e.target.value);
-              setActiveView('results');
-            }}
-            className="min-h-[44px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800"
-          >
-            {exams.map((ex) => (
-              <option key={ex.id} value={ex.id}>
-                {ex.title}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* KPI summary strip */}
-      {!loading && students.length > 0 && (
-        <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>Students</span>
-              <Users className="h-3.5 w-3.5 text-slate-400" />
-            </div>
-            <p className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums">
-              {kpis.compiledCount}
-              <span className="text-sm font-medium text-slate-400">/{students.length}</span>
-            </p>
-            <p className="mt-0.5 text-[11px] text-slate-500">Compiled report cards</p>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>Class average</span>
-              <TrendingUp className="h-3.5 w-3.5 text-brand" />
-            </div>
-            <p className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums">
-              {kpis.classAvg !== null ? formatAverage(kpis.classAvg) : '—'}
-            </p>
-            <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">Pass mark {passMark}%</p>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>Pass rate</span>
-              <Award className="h-3.5 w-3.5 text-emerald-600" />
-            </div>
-            <p className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums">
-              {kpis.passRate !== null ? `${kpis.passRate}%` : '—'}
-            </p>
-            <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-              Highest {kpis.highest !== null ? formatAverage(kpis.highest) : '—'}
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>Remarks done</span>
-              <CheckCircle2
-                className={`h-3.5 w-3.5 ${
-                  reportCards.length > 0 && blankRemarksCount === 0 ? 'text-emerald-600' : 'text-amber-500'
-                }`}
-              />
-            </div>
-            <p className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums">
-              {remarksDoneCount}
-              <span className="text-sm font-medium text-slate-400">/{reportCards.length}</span>
-            </p>
-            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-              <div
-                className={`h-full rounded-full transition-all ${
-                  remarksPercent === 100 ? 'bg-emerald-500' : 'bg-brand'
-                }`}
-                style={{ width: `${remarksPercent}%` }}
-              />
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Status banners */}
-      {status === 'submitted' && (
-        <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-blue-200 bg-blue-50 p-4 text-xs text-blue-900">
-          <Clock className="mt-0.5 h-4 w-4 shrink-0 text-blue-700" />
-          <p className="font-medium">
-            Submitted {formatDateTime(submission?.submitted_at)}. Waiting for the school administrator to review and publish.
-          </p>
-        </div>
-      )}
-
-      {status === 'published' && (
-        <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900">
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
-          <p className="font-medium">
-            Published {formatDateTime(submission?.published_at)}. Report cards are now visible to parents.
-          </p>
-        </div>
-      )}
-
-      {status === 'draft' && submission?.send_back_note && (
-        <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-          <div>
-            <p className="font-semibold">Sent back by admin for updates</p>
-            <p className="mt-1 text-amber-900">{submission.send_back_note}</p>
-          </div>
-        </div>
-      )}
-
-      {/* Segmented Workspace Tabs */}
-      <div className="mb-5 grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200 bg-slate-100/80 p-1.5">
-        {([
-          { id: 'results' as const, label: 'Results', badge: students.length > 0 ? String(students.length) : undefined },
-          { id: 'remarks' as const, label: 'Remarks', badge: reportCards.length > 0 ? `${remarksDoneCount}/${reportCards.length}` : undefined },
-          { id: 'submit' as const, label: 'Submit', badge: isLocked ? 'Done' : blankRemarksCount === 0 && reportCards.length > 0 ? 'Ready' : undefined },
-        ]).map((tab) => {
-          const isActive = activeView === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveView(tab.id)}
-              className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition sm:text-sm ${
-                isActive ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:bg-white/60 hover:text-slate-900'
-              }`}
-            >
-              <span>{tab.label}</span>
-              {tab.badge && (
-                <span
-                  className={`hidden rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums sm:inline-block ${
-                    isActive ? 'bg-brand/10 text-brand' : 'bg-slate-200/80 text-slate-600'
-                  }`}
-                >
-                  {tab.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
       {loading ? (
         <SkeletonRows rows={6} cols={5} />
-      ) : activeView === 'results' ? (
-        <ClassResultsSheet
-          classLabel={classLabel}
-          examTitle={examTitle}
-          students={students}
-          subjects={subjects}
-          scores={scores}
-          reportCards={reportCards}
-          gradingScale={settings?.grading_scale}
-          passMark={passMark}
-          showRankings={settings?.show_class_rankings !== false}
-          onSelectStudent={(_st, rc) => {
-            if (rc) setActiveReportCardId(rc.id);
-          }}
-        />
-      ) : activeView === 'remarks' ? (
-        reportCards.length === 0 ? (
-          <EmptyState
-            icon={FileText}
-            title="No compiled results yet"
-            description="Once subject teachers enter scores for this examination, tap Refresh to compile results and write remarks."
-            action={
-              !isLocked ? (
-                <button
-                  type="button"
-                  onClick={() => void loadClassResultsData(selectedClassId, selectedExamId, true)}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  <span>Refresh &amp; Compile</span>
-                </button>
-              ) : undefined
-            }
-          />
-        ) : (
-          <div className="space-y-4">
-            <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="relative flex-1 sm:max-w-xs">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="search"
-                  value={remarkSearch}
-                  onChange={(e) => setRemarkSearch(e.target.value)}
-                  placeholder="Find student..."
-                  className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs outline-none focus:border-brand focus:bg-white"
-                />
-              </div>
-              {!isLocked && blankRemarksCount > 0 && (
-                <button
-                  type="button"
-                  disabled={autoFilling}
-                  onClick={() => void handleAutoFillBlankRemarks()}
-                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-60"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>{autoFilling ? 'Filling...' : `Auto-fill ${blankRemarksCount} blank`}</span>
-                </button>
-              )}
-            </div>
-
-            <div className="space-y-3">
-              {filteredReportCards.map((rc) => {
-                const studentName =
-                  `${rc.student?.first_name || ''} ${rc.student?.last_name || ''}`.trim() || 'Student';
-                const avg = Number(rc.average_score || 0);
-                const { grade } = calculateGrade(avg, settings?.grading_scale);
-                const draft = remarkDrafts[rc.id] ?? '';
-                const savedValue = (rc.class_teacher_remark || '').trim();
-                const isDirty = draft.trim() !== savedValue;
-                const suggestions = remarkSuggestionsForAverage(avg);
-                const isSaving = savingRemarkId === rc.id;
-                const isSaved = !isDirty && savedValue.length > 0 && savedRemarkIds.has(rc.id);
-
-                return (
-                  <div key={rc.id} className="rounded-xl border border-slate-200 bg-white p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setActiveReportCardId(rc.id)}
-                        className="min-w-0 text-left hover:underline"
-                      >
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-sm font-bold text-slate-900">{studentName}</p>
-                          <span
-                            className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${gradeBadgeClasses(
-                              avg,
-                              passMark
-                            )}`}
-                          >
-                            {formatAverage(avg)} · {grade}
-                            {settings?.show_class_rankings !== false && rc.class_position
-                              ? ` · ${ordinal(rc.class_position)}`
-                              : ''}
-                          </span>
-                        </div>
-                        <p className="mt-0.5 text-[11px] font-medium text-brand">View report card</p>
-                      </button>
-                      <div className="flex items-center gap-2">
-                        {isSaving ? (
-                          <span className="text-[11px] font-medium text-slate-500">Saving...</span>
-                        ) : isSaved ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
-                            <Check className="h-3.5 w-3.5" /> Saved
-                          </span>
-                        ) : isDirty && !isLocked ? (
-                          <button
-                            type="button"
-                            onClick={() => void saveRemark(rc)}
-                            className="min-h-[32px] rounded-lg bg-brand px-2.5 text-[11px] font-semibold text-white hover:bg-brand-hover"
-                          >
-                            Save
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    {!isLocked && (
-                      <div className="mt-3 flex flex-wrap gap-1.5">
-                        {suggestions.map((chip) => (
-                          <button
-                            key={chip}
-                            type="button"
-                            disabled={isSaving}
-                            onClick={() => {
-                              setRemarkDrafts((prev) => ({
-                                ...prev,
-                                [rc.id]: chip.slice(0, MAX_REMARK_LEN),
-                              }));
-                              void saveRemark(rc, chip);
-                            }}
-                            className={`rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition ${
-                              draft.trim() === chip
-                                ? 'border-brand bg-blue-50 font-medium text-brand'
-                                : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-brand/40 hover:bg-blue-50 hover:text-brand'
-                            }`}
-                          >
-                            {chip}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    <textarea
-                      rows={2}
-                      maxLength={MAX_REMARK_LEN}
-                      readOnly={isLocked}
-                      disabled={isLocked}
-                      value={draft}
-                      onChange={(e) =>
-                        setRemarkDrafts((prev) => ({ ...prev, [rc.id]: e.target.value }))
-                      }
-                      onBlur={() => void saveRemark(rc)}
-                      placeholder={
-                        isLocked ? 'No remark recorded.' : 'Write your remark or tap a suggestion above...'
-                      }
-                      className={`mt-2.5 w-full rounded-lg border border-slate-200 p-3 text-sm text-slate-900 outline-none focus:border-brand focus:ring-2 focus:ring-brand/20 ${
-                        isLocked ? 'bg-slate-50 text-slate-600' : 'bg-white'
-                      }`}
-                    />
-                    <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400">
-                      <span>{isLocked ? '' : 'Auto-saves when you tap Save or leave the box.'}</span>
-                      <span className="tabular-nums">
-                        {draft.length}/{MAX_REMARK_LEN}
-                      </span>
-                    </div>
-
-                    {rc.principal_remark && (
-                      <p className="mt-2 rounded-lg bg-blue-50/50 px-3 py-2 text-xs text-slate-700">
-                        <span className="font-semibold">Principal&apos;s remark:</span> {rc.principal_remark}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )
       ) : (
-        <div className="space-y-4">
-          <div className="rounded-xl border border-slate-200 bg-white p-5">
-            <h2 className="text-base font-bold text-slate-900">Ready to submit?</h2>
-            <p className="mt-1 text-xs text-slate-600">
-              Submitting locks your class results and sends them to the School Administrator to review and publish to parents.
-            </p>
-
-            <ul className="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200">
-              <li className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
-                <div className="flex items-center gap-2.5">
-                  <CheckCircle2
-                    className={`h-4 w-4 shrink-0 ${reportCards.length > 0 ? 'text-emerald-600' : 'text-slate-300'}`}
-                  />
-                  <div>
-                    <p className="font-semibold text-slate-900">Compiled report cards</p>
-                    <p className="text-slate-500 tabular-nums">
-                      {reportCards.length} of {students.length} students compiled
-                    </p>
-                  </div>
-                </div>
-                {reportCards.length === 0 && !isLocked && (
-                  <button
-                    type="button"
-                    onClick={() => void loadClassResultsData(selectedClassId, selectedExamId, true)}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-semibold text-slate-700"
-                  >
-                    Compile
-                  </button>
-                )}
-              </li>
-
-              <li className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
-                <div className="flex items-center gap-2.5">
-                  {missingSubjectsCount === 0 ? (
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                  ) : (
-                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
-                  )}
-                  <div>
-                    <p className="font-semibold text-slate-900">Subject scores completeness</p>
-                    <p className="text-slate-500">
-                      {missingSubjectsCount === 0
-                        ? 'All subject scores are filled in.'
-                        : `${missingSubjectsCount} subject${missingSubjectsCount === 1 ? ' has' : 's have'} missing scores.`}
-                    </p>
-                  </div>
-                </div>
-                {missingSubjectsCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveView('results')}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-semibold text-slate-700"
-                  >
-                    Review
-                  </button>
-                )}
-              </li>
-
-              <li className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
-                <div className="flex items-center gap-2.5">
-                  {blankRemarksCount === 0 && reportCards.length > 0 ? (
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                  ) : (
-                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
-                  )}
-                  <div>
-                    <p className="font-semibold text-slate-900">Form teacher remarks</p>
-                    <p className="text-slate-500 tabular-nums">
-                      {remarksDoneCount} of {reportCards.length} completed ({remarksPercent}%)
-                    </p>
-                  </div>
-                </div>
-                {blankRemarksCount > 0 && !isLocked && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveView('remarks')}
-                    className="rounded-lg border border-brand/30 bg-blue-50 px-2.5 py-1.5 font-semibold text-brand"
-                  >
-                    Finish {blankRemarksCount}
-                  </button>
-                )}
-              </li>
-            </ul>
-          </div>
-
-          {!isLocked && (
-            <div className="no-print fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom))] z-30 border-t border-slate-200 bg-white px-4 py-3 shadow-[0_-4px_16px_rgba(15,23,42,0.08)] md:static md:rounded-xl md:border md:shadow-none">
-              <div className="mx-auto flex max-w-4xl items-center justify-between gap-3">
-                <div className="min-w-0 text-xs text-slate-600 tabular-nums">
-                  <strong className="text-slate-900">
-                    {remarksDoneCount}/{reportCards.length}
-                  </strong>{' '}
-                  remarks done
-                </div>
-                <button
-                  type="button"
-                  disabled={submitting || reportCards.length === 0}
-                  onClick={() => {
-                    if (blankRemarksCount > 0) setConfirmBlankOpen(true);
-                    else void handleSubmitToAdmin();
-                  }}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-brand px-5 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
-                >
-                  <Send className="h-4 w-4" />
-                  <span>{submitting ? 'Submitting...' : 'Submit to admin'}</span>
-                </button>
+        <div className="space-y-7">
+          {reportCards.length > 0 && (
+            <PageBand>
+              <div className="mb-3 flex items-end justify-between gap-3">
+                <p>
+                  <span className="block font-display text-[34px] font-bold leading-none tracking-tight">
+                    {kpis.classAvg !== null ? formatAverage(kpis.classAvg) : ''}
+                  </span>
+                  class average
+                </p>
+                <p className="text-right">
+                  <strong className="text-lg">{kpis.passRate}%</strong> passed
+                </p>
               </div>
+              <Meter onBand label="Comments written" value={remarksDoneCount} max={reportCards.length} />
+              <p className="mt-2 text-sm text-white/80">
+                {remarksDoneCount} of {reportCards.length} comments written
+              </p>
+            </PageBand>
+          )}
+
+          {status === 'submitted' && (
+            <p className="flex items-center gap-3 rounded-xl bg-slate-100 p-4 font-semibold">
+              <Clock className="h-5 w-5 shrink-0" />
+              Sent {formatDateTime(submission?.submitted_at)}. The school office will check it and share it with parents.
+            </p>
+          )}
+          {status === 'published' && (
+            <p className="flex items-center gap-3 rounded-xl bg-emerald-50 p-4 font-semibold text-emerald-700">
+              <CheckCircle2 className="h-5 w-5 shrink-0" />
+              Parents can see these results.
+            </p>
+          )}
+          {status === 'draft' && submission?.send_back_note && (
+            <div className="rounded-xl bg-amber-50 p-4 text-amber-950">
+              <p className="font-bold">The school office sent this back</p>
+              <p className="mt-1">{submission.send_back_note}</p>
             </div>
+          )}
+
+          {!isLocked && blankRemarksCount > 0 && (
+            <div className="rounded-xl bg-slate-100 p-4 sm:flex sm:items-center sm:justify-between sm:gap-6">
+              <p>
+                <strong>
+                  {blankRemarksCount} student{blankRemarksCount === 1 ? ' needs' : 's need'} a comment.
+                </strong>{' '}
+                Tap a name to write one, or let the app fill them in. You can change them after.
+              </p>
+              <button
+                type="button"
+                disabled={autoFilling}
+                onClick={() => void handleAutoFillBlankRemarks()}
+                className={`${btnPlain} mt-3 w-full shrink-0 sm:mt-0 sm:w-auto`}
+              >
+                <Sparkles className="h-5 w-5" />
+                {autoFilling ? 'Filling in...' : 'Fill in comments'}
+              </button>
+            </div>
+          )}
+
+          {students.length > 0 && reportCards.length === 0 && (
+            <p className="rounded-xl bg-slate-100 p-4">
+              No results yet. They show here once subject teachers enter their scores.
+            </p>
+          )}
+
+          <ClassResultsSheet
+            classLabel={classLabel}
+            examTitle={examTitle}
+            students={students}
+            subjects={subjects}
+            scores={scores}
+            reportCards={reportCards}
+            gradingScale={settings?.grading_scale}
+            passMark={passMark}
+            showRankings={settings?.show_class_rankings !== false}
+            onSelectStudent={(_st, rc) => {
+              if (rc) setActiveReportCardId(rc.id);
+            }}
+          />
+          {!isLocked && (
+            <button
+              type="button"
+              disabled={compiling}
+              onClick={() => void loadClassResultsData(selectedClassId, selectedExamId, true)}
+              className={`${textLink} disabled:opacity-50`}
+            >
+              {compiling ? 'Checking...' : 'Check for new scores'}
+            </button>
           )}
         </div>
       )}
+      {sendButton && <StickyAction>{sendButton}</StickyAction>}
 
-      {/* One-flow Report Card Preview + Remark Editor Modal */}
+      <Modal open={pickerOpen} onClose={() => setPickerOpen(false)} title="Which results?" size="sm">
+        <div className="space-y-4">
+          {formClasses.length > 1 && (
+            <label className="label block">
+              Class
+              <select value={selectedClassId} onChange={(e) => setSelectedClassId(e.target.value)} className="field mt-1.5">
+                {formClasses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} {c.arm}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label className="label block">
+            Exam
+            <select value={selectedExamId} onChange={(e) => setSelectedExamId(e.target.value)} className="field mt-1.5">
+              {exams.map((ex) => (
+                <option key={ex.id} value={ex.id}>
+                  {ex.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" onClick={() => setPickerOpen(false)} className="btn-main w-full">
+            Show results
+          </button>
+        </div>
+      </Modal>
+
       <Modal
         open={Boolean(activeReportCard && activeReportForPreview)}
-        onClose={() => setActiveReportCardId(null)}
+        onClose={() => {
+          if (activeReportCard) void saveRemark(activeReportCard);
+          setActiveReportCardId(null);
+        }}
         title={
           activeReportCard
-            ? `${activeReportCard.student?.first_name || ''} ${activeReportCard.student?.last_name || ''}`.trim() || 'Student Report Card'
-            : 'Student Report Card'
+            ? `${activeReportCard.student?.first_name || ''} ${activeReportCard.student?.last_name || ''}`.trim() || 'Report card'
+            : 'Report card'
         }
-        subtitle={
-          activeReportCard
-            ? `${classLabel} · ${examTitle} · Student ${activeReportIndex + 1} of ${reportCards.length}`
-            : undefined
-        }
+        subtitle={activeReportCard ? `${classLabel}, student ${activeReportIndex + 1} of ${reportCards.length}` : undefined}
         size="xl"
         printable
       >
         {activeReportCard && activeReportForPreview && (
-          <div className="space-y-4">
-            <div className="no-print flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
+          <div className="space-y-5">
+            {!isLocked && (
+              <div className="no-print space-y-3">
+                <label className="label block">
+                  Your comment
+                  <textarea
+                    rows={3}
+                    maxLength={MAX_REMARK_LEN}
+                    value={remarkFor(activeReportCard)}
+                    onChange={(e) => setRemarkDrafts((prev) => ({ ...prev, [activeReportCard.id]: e.target.value }))}
+                    placeholder="Write a comment, or choose one below"
+                    className="field mt-1.5"
+                  />
+                </label>
+                <div className="space-y-2">
+                  {remarkSuggestionsForAverage(Number(activeReportCard.average_score || 0)).map((text) => {
+                    const on = remarkFor(activeReportCard).trim() === text;
+                    return (
+                      <button
+                        key={text}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => setRemarkDrafts((prev) => ({ ...prev, [activeReportCard.id]: text.slice(0, MAX_REMARK_LEN) }))}
+                        className={`block min-h-[44px] w-full rounded-xl border px-4 py-2.5 text-left text-sm ${
+                          on ? 'border-brand bg-brand text-white' : 'border-slate-400 hover:bg-slate-50'
+                        }`}
+                      >
+                        {text}
+                      </button>
+                    );
+                  })}
+                </div>
                 <button
                   type="button"
-                  disabled={activeReportIndex <= 0}
-                  onClick={() => setActiveReportCardId(reportCards[activeReportIndex - 1]?.id || null)}
-                  className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                  disabled={savingRemarkId === activeReportCard.id}
+                  onClick={async () => {
+                    const next = reportCards[activeReportIndex + 1]?.id || null;
+                    if (await saveRemark(activeReportCard)) setActiveReportCardId(next);
+                  }}
+                  className="btn-main w-full"
                 >
-                  <ChevronLeft className="h-4 w-4" />
-                  <span>Previous</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={activeReportIndex >= reportCards.length - 1}
-                  onClick={() => setActiveReportCardId(reportCards[activeReportIndex + 1]?.id || null)}
-                  className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                >
-                  <span>Next</span>
-                  <ChevronRight className="h-4 w-4" />
+                  {savingRemarkId === activeReportCard.id
+                    ? 'Saving...'
+                    : activeReportIndex < reportCards.length - 1
+                    ? 'Save and open next student'
+                    : 'Save and close'}
                 </button>
               </div>
+            )}
+
+            <div className="no-print flex gap-2 border-t border-slate-200 pt-4 [&>button]:flex-1 sm:[&>button]:flex-none">
               <button
                 type="button"
-                onClick={() => window.print()}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                disabled={activeReportIndex <= 0}
+                onClick={() => {
+                  void saveRemark(activeReportCard);
+                  setActiveReportCardId(reportCards[activeReportIndex - 1]?.id || null);
+                }}
+                className="btn-plain btn-small"
               >
+                <ChevronLeft className="h-4 w-4" />
+                Back
+              </button>
+              <button
+                type="button"
+                disabled={activeReportIndex >= reportCards.length - 1}
+                onClick={() => {
+                  void saveRemark(activeReportCard);
+                  setActiveReportCardId(reportCards[activeReportIndex + 1]?.id || null);
+                }}
+                className="btn-plain btn-small"
+              >
+                Next
+                <ChevronRight className="h-4 w-4" />
+              </button>
+              <button type="button" onClick={() => window.print()} className="btn-plain btn-small">
                 <Printer className="h-4 w-4" />
-                <span>Print</span>
+                Print
               </button>
             </div>
 
@@ -1561,98 +1032,6 @@ export function ClassResultsPage({
               showRankings={settings?.show_class_rankings !== false}
               gradingScale={settings?.grading_scale}
             />
-
-            {!isLocked && (
-              <div className="no-print rounded-xl border border-blue-200 bg-blue-50/40 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-bold text-slate-900">Form Teacher&apos;s Remark</p>
-                  {savingRemarkId === activeReportCard.id ? (
-                    <span className="text-[11px] font-medium text-slate-500">Saving...</span>
-                  ) : savedRemarkIds.has(activeReportCard.id) &&
-                    (remarkDrafts[activeReportCard.id] ?? '').trim() ===
-                      (activeReportCard.class_teacher_remark || '').trim() ? (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
-                      <Check className="h-3.5 w-3.5" /> Saved
-                    </span>
-                  ) : null}
-                </div>
-
-                <div className="mt-2.5 flex flex-wrap gap-1.5">
-                  {remarkSuggestionsForAverage(Number(activeReportCard.average_score || 0)).map((chip) => (
-                    <button
-                      key={chip}
-                      type="button"
-                      onClick={() =>
-                        setRemarkDrafts((prev) => ({
-                          ...prev,
-                          [activeReportCard.id]: chip.slice(0, MAX_REMARK_LEN),
-                        }))
-                      }
-                      className={`rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition ${
-                        (remarkDrafts[activeReportCard.id] ?? '').trim() === chip
-                          ? 'border-brand bg-blue-100 font-medium text-brand'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-brand/40 hover:text-brand'
-                      }`}
-                    >
-                      {chip}
-                    </button>
-                  ))}
-                </div>
-
-                <textarea
-                  rows={2}
-                  maxLength={MAX_REMARK_LEN}
-                  value={remarkDrafts[activeReportCard.id] ?? ''}
-                  onChange={(e) =>
-                    setRemarkDrafts((prev) => ({ ...prev, [activeReportCard.id]: e.target.value }))
-                  }
-                  placeholder="Write your remark or tap a suggestion above..."
-                  className="mt-2.5 w-full rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-900 outline-none focus:border-brand focus:ring-2 focus:ring-brand/20"
-                />
-
-                <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    disabled={savingRemarkId === activeReportCard.id}
-                    onClick={async () => {
-                      const ok = await saveRemark(activeReportCard);
-                      if (ok) notify('success', 'Remark saved');
-                    }}
-                    className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
-                  >
-                    Save remark
-                  </button>
-                  {activeReportIndex < reportCards.length - 1 ? (
-                    <button
-                      type="button"
-                      disabled={savingRemarkId === activeReportCard.id}
-                      onClick={async () => {
-                        const ok = await saveRemark(activeReportCard);
-                        if (ok) {
-                          setActiveReportCardId(reportCards[activeReportIndex + 1].id);
-                        }
-                      }}
-                      className="inline-flex min-h-[40px] items-center gap-1 rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
-                    >
-                      <span>Save &amp; next student</span>
-                      <ChevronRight className="h-4 w-4" />
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={savingRemarkId === activeReportCard.id}
-                      onClick={async () => {
-                        const ok = await saveRemark(activeReportCard);
-                        if (ok) setActiveReportCardId(null);
-                      }}
-                      className="min-h-[40px] rounded-lg bg-brand px-4 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
-                    >
-                      Save &amp; close
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
           </div>
         )}
       </Modal>
@@ -1662,9 +1041,15 @@ export function ClassResultsPage({
         onClose={() => setConfirmBlankOpen(false)}
         onConfirm={() => void handleSubmitToAdmin()}
         loading={submitting}
-        title="Submit with blank remarks?"
-        message={`${blankRemarksCount} of ${reportCards.length} students do not have a form teacher remark yet. Submit to admin anyway?`}
-        confirmLabel="Submit anyway"
+        title="Send these results now?"
+        message={[
+          missingSubjectsCount > 0 && `${missingSubjectsCount} subject${missingSubjectsCount === 1 ? ' has' : 's have'} missing scores.`,
+          blankRemarksCount > 0 && `${blankRemarksCount} student${blankRemarksCount === 1 ? ' has' : 's have'} no comment.`,
+          'You cannot change anything after you send it, unless the school office sends it back.',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        confirmLabel="Send anyway"
       />
     </div>
   );

@@ -38,8 +38,8 @@ export function PageTip({ scope, role, tab }: { scope: string; role: HelpRole; t
 
   if (!tip || visibleKey !== key) return null;
   return (
-    <div role="note" className="mb-4 flex items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 py-2 pl-3.5 pr-2">
-      <Lightbulb className="h-5 w-5 shrink-0 text-blue-700" aria-hidden="true" />
+    <div role="note" className="mb-4 flex items-center gap-3 rounded-xl bg-slate-100 py-2 pl-4 pr-2">
+      <Lightbulb className="h-5 w-5 shrink-0 text-brand" aria-hidden="true" />
       <p className="min-w-0 flex-1 text-sm text-slate-800">{tip}</p>
       <button
         type="button"
@@ -47,7 +47,7 @@ export function PageTip({ scope, role, tab }: { scope: string; role: HelpRole; t
           markSeen(key);
           setVisibleKey(null);
         }}
-        className="min-h-[44px] shrink-0 rounded-lg px-3 text-sm font-semibold text-blue-700 hover:bg-blue-100"
+        className="min-h-[44px] shrink-0 rounded-lg px-3 text-sm font-bold text-brand"
       >
         Got it
       </button>

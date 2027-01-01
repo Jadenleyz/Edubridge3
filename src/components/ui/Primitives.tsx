@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
@@ -16,6 +16,9 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { BandContext, useIsDesktop } from '../layout/Band';
+import { initialsOf } from '../../lib/greeting';
+import { btnPlain } from './buttons';
 import { cachedPhotoLink, photoLink, studentPhotoPath } from '../../lib/studentPhotos';
 
 export function openHelpArticle(helpId?: string) {
@@ -28,32 +31,64 @@ export function PageHeader({
   subtitle,
   helpId,
   actions,
+  barActions,
 }: {
   title: string;
   subtitle?: string;
   helpId?: string;
   actions?: React.ReactNode;
+  /** Icon buttons for the phone's top bar. When given, `actions` show on computers only. */
+  barActions?: React.ReactNode;
 }) {
-  return (
-    <div className="mb-5 flex flex-col gap-3 sm:mb-6 sm:flex-row sm:items-center sm:justify-between">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-          <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">{title}</h1>
-          {helpId && (
-            <button
-              type="button"
-              onClick={() => openHelpArticle(helpId)}
-              className="inline-flex min-h-[30px] items-center gap-1 rounded-md px-1.5 text-xs font-semibold text-brand hover:bg-blue-50"
-            >
-              <HelpCircle className="h-3.5 w-3.5" />
-              <span>How this works</span>
-            </button>
-          )}
-        </div>
-        {subtitle && <p className="mt-1 text-sm text-slate-600">{subtitle}</p>}
-      </div>
-      {actions && <div className="flex min-w-0 flex-wrap items-center gap-2 sm:shrink-0">{actions}</div>}
+  const slots = useContext(BandContext);
+  const desktop = useIsDesktop();
+  // A short line fits under the title in the bar; a longer one goes at the top of the page.
+  const inBar = !subtitle || desktop || subtitle.length <= 40;
+  const heading = (
+    <div className="min-w-0">
+      <h1 className="truncate text-xl font-bold leading-tight tracking-tight lg:whitespace-normal lg:text-[32px]">{title}</h1>
+      {subtitle && inBar && <p className="truncate text-sm text-white/80 lg:mt-0.5 lg:whitespace-normal lg:text-slate-600">{subtitle}</p>}
     </div>
+  );
+  const help = helpId && (
+    <button
+      type="button"
+      onClick={() => openHelpArticle(helpId)}
+      className="-ml-1 inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-1 text-sm font-semibold text-brand hover:bg-slate-50"
+    >
+      <HelpCircle className="h-4 w-4" />
+      <span>How this works</span>
+    </button>
+  );
+
+  if (!slots?.title) {
+    return (
+      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">{title}</h1>
+          {subtitle && <p className="mt-1 text-sm text-slate-600">{subtitle}</p>}
+          {help}
+        </div>
+        {actions && <div className="flex min-w-0 flex-wrap items-center gap-2 sm:shrink-0">{actions}</div>}
+      </div>
+    );
+  }
+
+  const longLine = !inBar;
+  const inPage = barActions === undefined && !desktop ? actions : null;
+  return (
+    <>
+      {createPortal(heading, slots.title)}
+      {actions && desktop && slots.actions && createPortal(actions, slots.actions)}
+      {barActions && !desktop && slots.bar && createPortal(barActions, slots.bar)}
+      {(longLine || help || inPage) && (
+        <div className="mb-5">
+          {longLine && <p className="text-sm text-slate-600">{subtitle}</p>}
+          {help}
+          {inPage && <div className="mt-3 flex min-w-0 flex-wrap items-center gap-2 first:mt-0">{inPage}</div>}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -72,33 +107,20 @@ export function StatCard({
   tone?: 'blue' | 'emerald' | 'amber' | 'red' | 'slate';
   onClick?: () => void;
 }) {
-  const iconToneMap: Record<string, string> = {
-    blue: 'bg-blue-50 text-blue-700',
-    emerald: 'bg-emerald-50 text-emerald-700',
-    amber: 'bg-amber-50 text-amber-700',
-    red: 'bg-red-50 text-red-700',
-    slate: 'bg-slate-100 text-slate-700',
-  };
-
   const inner = (
     <>
-      <div className="flex items-start justify-between gap-2.5">
-        <div className="min-w-0 flex-1">
-          <p className="text-xs font-medium text-slate-600">{label}</p>
-          <p className="mt-1.5 text-xl font-bold tracking-tight text-slate-900 tabular-nums sm:text-2xl break-words">
-            {value}
-          </p>
-        </div>
-        <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${iconToneMap[tone]}`}>
-          <Icon className="h-5 w-5" />
-        </div>
-      </div>
-      {meta && (
-        <p className="mt-2.5 flex items-center justify-between gap-1 text-xs text-slate-600">
-          <span className="min-w-0 truncate">{meta}</span>
-          {onClick && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />}
-        </p>
-      )}
+      <span className="flex items-center gap-2 text-sm font-medium text-slate-600">
+        <Icon className="h-5 w-5 shrink-0 text-brand" />
+        <span className="min-w-0">{label}</span>
+      </span>
+      <span
+        className={`mt-2 block break-words font-display text-2xl font-bold leading-tight tracking-tight ${
+          tone === 'red' ? 'text-red-700' : 'text-slate-900'
+        }`}
+      >
+        {value}
+      </span>
+      {meta && <span className="mt-1 block text-sm text-slate-600">{meta}</span>}
     </>
   );
 
@@ -107,14 +129,14 @@ export function StatCard({
       <button
         type="button"
         onClick={onClick}
-        className="flex min-h-[44px] w-full flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/30 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand sm:p-5"
+        className="flex w-full flex-col items-start rounded-2xl bg-slate-100 p-4 text-left transition-colors hover:bg-slate-200"
       >
         {inner}
       </button>
     );
   }
 
-  return <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">{inner}</div>;
+  return <div className="rounded-2xl bg-slate-100 p-4">{inner}</div>;
 }
 
 export function StatusText({
@@ -129,12 +151,12 @@ export function StatusText({
     warning: { text: 'text-amber-700', Icon: Clock },
     danger: { text: 'text-red-700', Icon: XCircle },
     neutral: { text: 'text-slate-600', Icon: Info },
-    info: { text: 'text-blue-700', Icon: Info },
+    info: { text: 'text-slate-900', Icon: Info },
   };
   const { text, Icon } = styles[tone];
   return (
-    <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${text}`}>
-      <Icon className="h-3.5 w-3.5 shrink-0" />
+    <span className={`inline-flex items-center gap-1.5 text-sm font-semibold ${text}`}>
+      <Icon className="h-4 w-4 shrink-0" />
       <span>{label}</span>
     </span>
   );
@@ -162,23 +184,19 @@ export function Avatar({
   name,
   src,
   size = 'md',
+  tone = 'grey',
 }: {
   name: string;
   src?: string | null;
   size?: 'sm' | 'md' | 'lg';
+  tone?: 'grey' | 'accent';
 }) {
   const imageSrc = useImageSource(src);
   const [imgError, setImgError] = React.useState(false);
   const sizeClass =
-    size === 'sm' ? 'h-9 w-9 text-xs' : size === 'lg' ? 'h-14 w-14 text-base' : 'h-10 w-10 text-sm';
+    size === 'sm' ? 'h-9 w-9 text-xs' : size === 'lg' ? 'h-16 w-16 text-xl' : 'h-11 w-11 text-sm';
 
-  const initials =
-    name
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((p) => p[0]?.toUpperCase())
-      .join('') || 'EB';
+  const initials = initialsOf(name) || 'EB';
 
   if (imageSrc && !imgError) {
     return (
@@ -187,14 +205,16 @@ export function Avatar({
         alt={name}
         referrerPolicy="no-referrer"
         onError={() => setImgError(true)}
-        className={`${sizeClass} shrink-0 rounded-full border border-slate-200 object-cover bg-slate-100`}
+        className={`${sizeClass} shrink-0 rounded-full bg-slate-100 object-cover`}
       />
     );
   }
 
   return (
     <div
-      className={`${sizeClass} flex shrink-0 items-center justify-center rounded-full border border-blue-100 bg-blue-50 font-semibold text-blue-700`}
+      className={`${sizeClass} flex shrink-0 items-center justify-center rounded-full font-bold ${
+        tone === 'accent' ? 'bg-accent text-on-accent' : 'bg-slate-100 text-brand'
+      }`}
       aria-label={name}
     >
       {initials}
@@ -218,17 +238,17 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white px-5 py-9 text-center sm:px-6 sm:py-11">
-      <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
+    <div className="flex flex-col items-center justify-center rounded-2xl bg-slate-100 px-5 py-9 text-center sm:px-6 sm:py-11">
+      <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white text-brand">
         <Icon className="h-6 w-6" />
       </div>
-      <h3 className="mt-4 text-base font-semibold text-slate-900">{title}</h3>
+      <h3 className="mt-4 text-lg font-bold text-slate-900">{title}</h3>
       <p className="mt-1.5 max-w-md text-sm text-slate-600">{description}</p>
       {steps && steps.length > 0 && (
-        <ol className="mt-4 w-full max-w-md space-y-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-left text-xs text-slate-700">
+        <ol className="mt-4 w-full max-w-md space-y-2 rounded-xl bg-white p-4 text-left text-sm text-slate-700">
           {steps.map((step, i) => (
             <li key={i} className="flex items-start gap-2.5">
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white text-[11px] font-bold text-slate-700 ring-1 ring-slate-200">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white text-xs font-bold text-slate-700 ring-1 ring-slate-200">
                 {i + 1}
               </span>
               <span className="pt-0.5 leading-relaxed">{step}</span>
@@ -241,10 +261,10 @@ export function EmptyState({
         <button
           type="button"
           onClick={() => openHelpArticle(helpId)}
-          className="mt-3 inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-brand hover:bg-blue-50"
+          className="mt-3 inline-flex min-h-[44px] items-center gap-2 text-sm font-bold text-brand underline underline-offset-4"
         >
           <HelpCircle className="h-3.5 w-3.5" />
-          <span>See step-by-step guide</span>
+          <span>Show me how</span>
         </button>
       )}
     </div>
@@ -252,7 +272,7 @@ export function EmptyState({
 }
 
 export function ErrorState({
-  message = 'We could not load this information right now.',
+  message = 'Check your network and try again.',
   onRetry,
 }: {
   message?: string;
@@ -261,23 +281,23 @@ export function ErrorState({
   return (
     <div
       role="alert"
-      className="flex flex-col items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900 sm:flex-row sm:items-center"
+      className="flex flex-col items-start justify-between gap-3 rounded-xl bg-red-50 p-4 text-sm text-red-900 sm:flex-row sm:items-center"
     >
       <div className="flex min-w-0 items-start gap-2.5">
         <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
         <div className="min-w-0">
           <p className="font-semibold">Something went wrong</p>
-          <p className="mt-0.5 text-xs text-red-800">{message}</p>
+          <p className="mt-0.5 text-red-800">{message}</p>
         </div>
       </div>
       {onRetry && (
         <button
           type="button"
           onClick={onRetry}
-          className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-red-300 bg-white px-4 text-xs font-semibold text-red-800 hover:bg-red-100/60"
+          className="btn-plain btn-small btn-red shrink-0"
         >
           <RefreshCw className="h-3.5 w-3.5" />
-          <span>Retry</span>
+          <span>Try again</span>
         </button>
       )}
     </div>
@@ -286,7 +306,7 @@ export function ErrorState({
 
 export function SkeletonRows({ rows = 5, cols = 4 }: { rows?: number; cols?: number }) {
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white" aria-busy="true" aria-label="Loading">
+    <div className="overflow-hidden" aria-busy="true" aria-label="Loading">
       <div className="divide-y divide-slate-100">
         {Array.from({ length: rows }).map((_, rIdx) => (
           <div
@@ -308,7 +328,7 @@ export function SkeletonCards({ count = 4 }: { count?: number }) {
   return (
     <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4" aria-busy="true" aria-label="Loading">
       {Array.from({ length: count }).map((_, idx) => (
-        <div key={idx} className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+        <div key={idx} className="rounded-2xl bg-slate-100 p-4">
           <div className="h-3 w-20 animate-pulse rounded bg-slate-200/80" />
           <div className="mt-3 h-7 w-16 animate-pulse rounded bg-slate-200/80" />
           <div className="mt-3 h-3 w-28 animate-pulse rounded bg-slate-100" />
@@ -322,20 +342,23 @@ export function SearchInput({
   value,
   onChange,
   placeholder = 'Search',
+  wide = false,
 }: {
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
+  wide?: boolean;
 }) {
   return (
-    <div className="relative w-full sm:max-w-xs">
-      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+    <div className={`relative w-full ${wide ? '' : 'sm:max-w-xs'}`}>
+      <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-700" />
       <input
         type="search"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="min-h-[44px] w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+        aria-label={placeholder}
+        className="min-h-[50px] w-full rounded-xl border border-slate-200 bg-white pl-12 pr-3 text-sm text-slate-900 placeholder:text-slate-500 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
       />
     </div>
   );
@@ -415,10 +438,10 @@ export function ResponsiveTable<T>({
   return (
     <div className={className}>
       {/* Desktop / Tablet Table (>= 768px) */}
-      <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white md:block">
+      <div className="hidden md:block">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+            <thead className="border-b-2 border-brand text-sm font-semibold text-slate-600">
               <tr>
                 {columns.map((col) => (
                   <th
@@ -432,10 +455,10 @@ export function ResponsiveTable<T>({
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-200 border-b border-slate-200">
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={columns.length} className="px-4 py-10 text-center text-xs text-slate-500">
+                  <td colSpan={columns.length} className="px-4 py-10 text-center text-slate-600">
                     No records found.
                   </td>
                 </tr>
@@ -465,9 +488,9 @@ export function ResponsiveTable<T>({
       </div>
 
       {/* Mobile Stacked Cards (< 768px) */}
-      <div className="space-y-2.5 md:hidden">
+      <div className="divide-y divide-slate-200 border-b border-slate-200 md:hidden">
         {rows.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white px-4 py-8 text-center text-xs text-slate-500">
+          <div className="py-8 text-center text-sm text-slate-600">
             No records found.
           </div>
         ) : (
@@ -475,20 +498,41 @@ export function ResponsiveTable<T>({
             const id = rowKey(row, idx);
             const isOpen = defaultExpandAll || expanded.has(id);
             const hasDetails = detailCols.length > 0 || (!alwaysShowActionsOnMobile && actionCols.length > 0);
+            if (onRowClick && !hasDetails && actionCols.length === 0) {
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => onRowClick(row)}
+                  className="flex min-h-[68px] w-full items-center gap-3 py-3 text-left hover:bg-slate-50"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-base font-bold text-slate-900">{primaryCol.render(row, idx)}</span>
+                    {secondaryCol && <span className="block text-sm text-slate-600">{secondaryCol.render(row, idx)}</span>}
+                  </span>
+                  {metaCols.map((m) => (
+                    <span key={m.key} className="shrink-0 text-right text-sm">
+                      {m.render(row, idx)}
+                    </span>
+                  ))}
+                  <ChevronRight className="h-5 w-5 shrink-0 text-slate-500" />
+                </button>
+              );
+            }
             return (
-              <div key={id} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-                <div className="flex items-start justify-between gap-3 p-3.5">
+              <div key={id} className="py-1">
+                <div className="flex items-start justify-between gap-3 py-2.5">
                   <div
                     className={`min-w-0 flex-1 ${onRowClick ? 'cursor-pointer' : ''}`}
                     onClick={onRowClick ? () => onRowClick(row) : undefined}
                   >
-                    <div className="text-sm font-semibold text-slate-900">{primaryCol.render(row, idx)}</div>
+                    <div className="text-base font-bold text-slate-900">{primaryCol.render(row, idx)}</div>
                     {secondaryCol && (
-                      <div className="mt-0.5 text-xs text-slate-600">{secondaryCol.render(row, idx)}</div>
+                      <div className="mt-0.5 text-sm text-slate-600">{secondaryCol.render(row, idx)}</div>
                     )}
                   </div>
                   {metaCols.length > 0 && (
-                    <div className="flex shrink-0 flex-col items-end gap-1 text-right text-xs">
+                    <div className="flex shrink-0 flex-col items-end gap-1 text-right text-sm">
                       {metaCols.map((m) => (
                         <div key={m.key}>{m.render(row, idx)}</div>
                       ))}
@@ -497,10 +541,10 @@ export function ResponsiveTable<T>({
                 </div>
 
                 {hasDetails && isOpen && (
-                  <dl className="grid grid-cols-2 gap-x-3 gap-y-2.5 border-t border-slate-100 bg-slate-50/70 px-3.5 py-3 text-xs">
+                  <dl className="grid grid-cols-2 gap-x-3 gap-y-3 rounded-xl bg-slate-100 px-4 py-3 text-sm">
                     {detailCols.map((col) => (
                       <div key={col.key} className="min-w-0">
-                        <dt className="text-[11px] font-medium text-slate-500">{col.mobileLabel || col.header}</dt>
+                        <dt className="text-xs font-medium text-slate-600">{col.mobileLabel || col.header}</dt>
                         <dd className="mt-0.5 break-words text-slate-900">{col.render(row, idx)}</dd>
                       </div>
                     ))}
@@ -508,13 +552,13 @@ export function ResponsiveTable<T>({
                 )}
 
                 {(alwaysShowActionsOnMobile && actionCols.length > 0) || hasDetails ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-3 py-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
                     {hasDetails && !defaultExpandAll ? (
                       <button
                         type="button"
                         aria-expanded={isOpen}
                         onClick={() => toggle(id)}
-                        className="inline-flex min-h-[44px] items-center gap-1 rounded-lg px-2 text-xs font-semibold text-brand hover:bg-blue-50"
+                        className="inline-flex min-h-[44px] items-center gap-1 rounded-lg text-sm font-semibold text-brand hover:bg-slate-50"
                       >
                         <span>{isOpen ? 'Hide details' : 'Details'}</span>
                         {isOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
@@ -555,16 +599,16 @@ export function Pagination({
   if (total <= pageSize) return null;
 
   return (
-    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 text-xs text-slate-600">
-      <span className="tabular-nums">
-        Page {page} of {totalPages} · {total} records
+    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 pt-1 text-slate-600">
+      <span className="text-sm tabular-nums">
+        Page {page} of {totalPages}
       </span>
       <div className="flex items-center gap-2">
         <button
           type="button"
           disabled={page <= 1}
           onClick={() => onPageChange(page - 1)}
-          className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+          className={`${btnPlain} btn-small disabled:opacity-40`}
         >
           <ChevronLeft className="h-4 w-4" />
           Previous
@@ -573,7 +617,7 @@ export function Pagination({
           type="button"
           disabled={page >= totalPages}
           onClick={() => onPageChange(page + 1)}
-          className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+          className={`${btnPlain} btn-small disabled:opacity-40`}
         >
           Next
           <ChevronRight className="h-4 w-4" />
@@ -687,7 +731,7 @@ export function Modal({
   const modalNode = (
     <div
       {...(printable ? { 'data-print-root': '' } : {})}
-      className={`${printable ? '' : 'no-print '}fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 p-0 sm:items-center sm:p-4`}
+      className={`${printable ? '' : 'no-print '}fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4`}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) requestClose();
       }}
@@ -702,18 +746,18 @@ export function Modal({
         onInput={(e) => {
           if ((e.target as HTMLElement).closest('form')) dirtyRef.current = true;
         }}
-        className={`flex max-h-[92dvh] w-full flex-col rounded-t-2xl border border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-xl outline-none sm:rounded-xl sm:pb-0 ${widthClass}`}
+        className={`flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] shadow-xl outline-none sm:rounded-2xl sm:pb-0 ${widthClass}`}
       >
         <div
           className="no-print mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden"
           aria-hidden="true"
         />
-        <div className="no-print sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:rounded-t-xl sm:px-5 sm:py-4">
+        <div className="no-print sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3 sm:rounded-t-2xl sm:py-4">
           <div className="min-w-0">
-            <h2 id={titleId} className="text-base font-semibold text-slate-900 sm:text-lg">
+            <h2 id={titleId} className="text-xl font-bold leading-tight text-slate-900">
               {title}
             </h2>
-            {subtitle && <p className="mt-0.5 text-xs text-slate-600">{subtitle}</p>}
+            {subtitle && <p className="mt-0.5 text-sm text-slate-600">{subtitle}</p>}
           </div>
           <button
             type="button"
@@ -724,7 +768,7 @@ export function Modal({
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div data-print-body={printable ? '' : undefined} className="overflow-y-auto px-4 py-4 sm:px-5">
+        <div data-print-body={printable ? '' : undefined} className="overflow-y-auto px-5 py-5">
           {children}
         </div>
       </div>
@@ -770,12 +814,12 @@ export function ConfirmDialog({
         </div>
         <p className="text-sm leading-relaxed text-slate-600">{message}</p>
       </div>
-      <div className="mt-6 flex items-center justify-end gap-2.5">
+      <div className="mt-6 grid grid-cols-2 gap-2.5">
         <button
           type="button"
           onClick={onClose}
           disabled={loading}
-          className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          className={btnPlain}
         >
           Cancel
         </button>
@@ -783,8 +827,8 @@ export function ConfirmDialog({
           type="button"
           onClick={onConfirm}
           disabled={loading}
-          className={`min-h-[44px] rounded-lg px-4 text-sm font-medium text-white disabled:opacity-60 ${
-            destructive ? 'bg-red-600 hover:bg-red-700' : 'bg-brand hover:bg-brand-hover'
+          className={`min-h-[48px] rounded-xl px-4 text-sm font-bold disabled:opacity-60 ${
+            destructive ? 'bg-red-700 text-white hover:bg-red-800' : 'bg-accent text-on-accent hover:bg-accent-hover'
           }`}
         >
           {loading ? 'Processing...' : confirmLabel}
@@ -967,7 +1011,7 @@ export function ActionMenu({
         onClick={() => setOpen((prev) => !prev)}
         className={
           triggerClassName ||
-          'inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:min-h-[40px]'
+          btnPlain
         }
       >
         {label}
@@ -993,7 +1037,7 @@ export function ActionMenu({
                 <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300" aria-hidden="true" />
                 {title && (
                   <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-                    <h3 id={titleId} className="text-sm font-semibold text-slate-900">
+                    <h3 id={titleId} className="text-lg font-bold text-slate-900">
                       {title}
                     </h3>
                     <button

@@ -55,30 +55,30 @@ export function NotificationPrompt() {
     <div
       role="region"
       aria-label="Turn on notifications"
-      className="no-print fixed inset-x-3 bottom-[calc(76px+env(safe-area-inset-bottom))] z-40 mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-4 shadow-xl lg:bottom-4 lg:left-auto lg:right-4 lg:mx-0"
+      className="no-print fixed inset-x-3 bottom-[calc(76px+env(safe-area-inset-bottom))] z-40 mx-auto max-w-md rounded-2xl border border-slate-300 bg-white p-4 shadow-xl lg:bottom-4 lg:left-auto lg:right-4 lg:mx-0"
     >
       <div className="flex items-start gap-3">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
-          <Bell className="h-4 w-4" />
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-brand">
+          <Bell className="h-5 w-5" />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold text-slate-900">Turn on notifications</p>
-          <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
-            Get alerts for announcements, absences, results, fees and messages, even when the app is closed.
+          <p className="font-bold">Turn on notifications</p>
+          <p className="text-sm text-slate-600">
+            Get school news and messages on this phone, even when the app is closed.
           </p>
           <div className="mt-3 flex items-center gap-2">
             <button
               type="button"
               onClick={() => void turnOn()}
               disabled={busy}
-              className="min-h-[38px] rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:opacity-60"
+              className="btn-main"
             >
-              {busy ? 'Enabling...' : 'Turn on'}
+              {busy ? 'Turning on...' : 'Turn on'}
             </button>
             <button
               type="button"
               onClick={dismiss}
-              className="min-h-[38px] rounded-lg px-3 text-xs font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-800"
+              className="min-h-[48px] px-3 text-sm text-slate-600 underline underline-offset-4"
             >
               Not now
             </button>
@@ -88,9 +88,9 @@ export function NotificationPrompt() {
           type="button"
           onClick={dismiss}
           aria-label="Dismiss"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 hover:text-slate-700"
         >
-          <X className="h-4 w-4" />
+          <X className="h-5 w-5" />
         </button>
       </div>
     </div>

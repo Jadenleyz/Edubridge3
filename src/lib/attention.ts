@@ -44,9 +44,9 @@ export function buildAttention(i: AttentionInput): AttentionItem[] {
     add(
       'attendance',
       i.now.getHours() >= 10 ? 'urgent' : 'soon',
-      `${s(unmarked.length, 'register')} not taken today`,
+      `${s(unmarked.length, 'class').replace('classs', 'classes')} not marked today`,
       list(unmarked.map((c) => `${c.name} ${c.arm}`)),
-      'Check registers',
+      'See classes',
       'attendance'
     );
 
@@ -59,9 +59,9 @@ export function buildAttention(i: AttentionInput): AttentionItem[] {
     add(
       'absent',
       'urgent',
-      `${s(frequent, 'pupil')} absent 3+ times in two weeks`,
-      'Follow up with parents.',
-      'Review attendance',
+      `${s(frequent, 'student')} often absent`,
+      '3 or more times in the last two weeks',
+      'See who',
       'attendance'
     );
 
@@ -69,45 +69,45 @@ export function buildAttention(i: AttentionInput): AttentionItem[] {
     add(
       'approvals',
       'urgent',
-      `${s(i.pendingApprovals, 'account')} waiting for approval`,
-      'These people cannot sign in yet.',
-      'Review accounts',
+      `${s(i.pendingApprovals, 'person').replace('persons', 'people')} waiting to sign in`,
+      'Approve their accounts',
+      'Review',
       'approvals'
     );
   if (i.pendingChildLinks)
     add(
       'child-links',
       'urgent',
-      `${s(i.pendingChildLinks, 'child link request')} waiting`,
-      'Parents are waiting to link their children.',
-      'Review requests',
+      `${s(i.pendingChildLinks, 'request')} to add a child`,
+      'From parents',
+      'Review',
       'parents'
     );
   if (i.pendingPaymentProofs)
     add(
       'payment-proofs',
       'urgent',
-      `${s(i.pendingPaymentProofs, 'payment')} to check`,
-      'Parents have sent proof of a bank transfer.',
-      'Check payments',
+      `Check ${s(i.pendingPaymentProofs, 'payment proof')}`,
+      'Sent by parents',
+      'Check',
       'fees'
     );
   if (i.pendingAdmissions)
     add(
       'admissions',
       'soon',
-      `${s(i.pendingAdmissions, 'admission query')}`.replace('querys', 'queries'),
-      'Reply while families are still interested.',
-      'Review queries',
+      `${s(i.pendingAdmissions, 'admission form')} to answer`,
+      'Families are waiting for a reply',
+      'Open',
       'admissions'
     );
   if (i.unpaidInvoices)
     add(
       'fees',
       'soon',
-      `${s(i.unpaidInvoices, 'fee invoice')} unpaid`,
-      `${i.outstanding} outstanding.`,
-      'Follow up',
+      `${s(i.unpaidInvoices, 'fee')} still to be paid`,
+      `${i.outstanding} left to collect`,
+      'See fees',
       'fees'
     );
 
@@ -117,7 +117,7 @@ export function buildAttention(i: AttentionInput): AttentionItem[] {
     add(
       'missing-scores',
       'soon',
-      `${s(missingScores.length, 'exam')} missing student scores`,
+      `${s(missingScores.length, 'exam')} with missing scores`,
       `${first.title} (${s(first.missingStudents, 'student')} with no scores yet)${
         missingScores.length > 1 ? ` +${missingScores.length - 1} more` : ''
       }`,
@@ -133,16 +133,16 @@ export function buildAttention(i: AttentionInput): AttentionItem[] {
       'soon',
       `${s(bare.length, 'class')} without a timetable`.replace('classs', 'classes'),
       list(bare.map((c) => `${c.name} ${c.arm}`)),
-      'Auto-build',
+      'Build',
       'timetable'
     );
   if (i.submittedResultClasses)
     add(
       'submitted-results',
       'soon',
-      `${s(i.submittedResultClasses, 'class')} submitted results, ready to publish`.replace('classs', 'classes'),
-      'Form teachers have finished reviewing these classes.',
-      'Review & publish',
+      `${s(i.submittedResultClasses, 'class')} with results ready to publish`.replace('classs', 'classes'),
+      'Form teachers have finished with these classes',
+      'Review',
       'academics'
     );
   if (i.unpublishedExams)
@@ -150,8 +150,8 @@ export function buildAttention(i: AttentionInput): AttentionItem[] {
       'results',
       'info',
       `${s(i.unpublishedExams, 'exam')} with unpublished results`,
-      'Publish when scores are complete.',
-      'Open results',
+      'Publish when scores are complete',
+      'Open',
       'academics'
     );
 

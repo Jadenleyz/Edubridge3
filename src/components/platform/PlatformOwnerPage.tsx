@@ -692,7 +692,7 @@ export function PlatformOwnerPage({ onBack }: { onBack: () => void }) {
               <h1 className="truncate font-display text-base font-bold text-slate-900">
                 Platform Owner
               </h1>
-              <p className="truncate text-[11px] text-slate-500">{schools.length} schools</p>
+              <p className="truncate text-xs text-slate-500">{schools.length} schools</p>
             </div>
           </div>
 
@@ -878,7 +878,7 @@ export function PlatformOwnerPage({ onBack }: { onBack: () => void }) {
                     <li key={adm.id} className="flex flex-wrap items-center justify-between gap-2 p-3 text-xs">
                       <div className="min-w-0">
                         <p className="truncate font-semibold text-slate-900">{adm.email}</p>
-                        <p className="text-[11px] text-slate-500">
+                        <p className="text-xs text-slate-500">
                           Added {formatDate(adm.created_at)}
                           {adm.user_id === user.id || adm.email.toLowerCase() === (user.email ?? '').toLowerCase()
                             ? ' · You'
@@ -894,14 +894,14 @@ export function PlatformOwnerPage({ onBack }: { onBack: () => void }) {
                             type="button"
                             disabled={adminBusy}
                             onClick={() => void handleRemoveAdmin(adm.id)}
-                            className="min-h-[34px] rounded-lg bg-red-600 px-2.5 text-[11px] font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+                            className="min-h-[34px] rounded-lg bg-red-600 px-2.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
                           >
                             Confirm remove
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmRemoveAdminId(null)}
-                            className="min-h-[34px] rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700"
+                            className="min-h-[34px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700"
                           >
                             Cancel
                           </button>
@@ -912,7 +912,7 @@ export function PlatformOwnerPage({ onBack }: { onBack: () => void }) {
                           disabled={!check.allowed || adminBusy}
                           title={check.reason || 'Remove platform admin'}
                           onClick={() => setConfirmRemoveAdminId(adm.id)}
-                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           <Trash2 className="h-3 w-3" />
                           <span>Remove</span>
@@ -937,7 +937,7 @@ export function PlatformOwnerPage({ onBack }: { onBack: () => void }) {
               <FileText className="h-4 w-4 text-brand" />
               <span className="text-sm font-bold text-slate-900">Payment proofs</span>
               {pendingProofsCount > 0 ? (
-                <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800 tabular-nums">
+                <span className="rounded-md bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800 tabular-nums">
                   {pendingProofsCount} pending
                 </span>
               ) : (
@@ -965,7 +965,7 @@ export function PlatformOwnerPage({ onBack }: { onBack: () => void }) {
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="font-bold text-slate-900">{schoolNameById(pr.school_id)}</span>
                               <span
-                                className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                                className={`rounded-md border px-2 py-0.5 text-xs font-semibold uppercase tracking-wide ${
                                   pr.status === 'approved'
                                     ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                                     : pr.status === 'rejected'
@@ -999,7 +999,7 @@ export function PlatformOwnerPage({ onBack }: { onBack: () => void }) {
 
                             {isPending && (
                               <>
-                                <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
                                   <span>Months</span>
                                   <input
                                     type="number"
@@ -1189,7 +1189,7 @@ export function PlatformOwnerPage({ onBack }: { onBack: () => void }) {
                         )}
                       </div>
                       <span
-                        className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${meta.badgeClass}`}
+                        className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${meta.badgeClass}`}
                       >
                         {meta.label}
                       </span>
@@ -1199,7 +1199,7 @@ export function PlatformOwnerPage({ onBack }: { onBack: () => void }) {
                       <span className="font-semibold text-slate-800">
                         {formatSubscriptionSummary(row)}
                       </span>
-                      <span className="shrink-0 text-[11px] text-slate-500">
+                      <span className="shrink-0 text-xs text-slate-500">
                         {row.last_payment_at ? `Paid ${formatDate(row.last_payment_at)}` : 'No payments'}
                       </span>
                     </div>
@@ -1229,7 +1229,7 @@ export function PlatformOwnerPage({ onBack }: { onBack: () => void }) {
                     {selected.school_name}
                   </h2>
                   <span
-                    className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${STATUS_META[selected.status].badgeClass}`}
+                    className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${STATUS_META[selected.status].badgeClass}`}
                   >
                     {STATUS_META[selected.status].label}
                   </span>
@@ -1284,7 +1284,7 @@ export function PlatformOwnerPage({ onBack }: { onBack: () => void }) {
                   <CreditCard className="h-4 w-4 text-emerald-600" />
                   <span>Record payment</span>
                 </h3>
-                <p className="text-[11px] text-slate-600">
+                <p className="text-xs text-slate-600">
                   Converts trial to paid, preserves any remaining days, clears suspension, and is safe against double-submit by reference.
                 </p>
                 <div className="grid gap-2.5 sm:grid-cols-2">
@@ -1515,7 +1515,7 @@ export function PlatformOwnerPage({ onBack }: { onBack: () => void }) {
                             <span>{formatNaira(p.amount_ngn)}</span>
                             <span>{p.months} mo</span>
                           </div>
-                          <p className="mt-0.5 text-[11px] text-slate-500">
+                          <p className="mt-0.5 text-xs text-slate-500">
                             {p.method} · {p.reference} · {formatDate(p.paid_on)}
                           </p>
                         </li>
@@ -1538,13 +1538,13 @@ export function PlatformOwnerPage({ onBack }: { onBack: () => void }) {
                             <span className="font-semibold text-slate-900">
                               {a.action.replace(/_/g, ' ')}
                             </span>
-                            <span className="shrink-0 text-[11px] text-slate-400">
+                            <span className="shrink-0 text-xs text-slate-400">
                               {formatDate(a.created_at)}
                             </span>
                           </div>
-                          {a.note && <p className="mt-0.5 text-[11px] text-slate-600">{a.note}</p>}
+                          {a.note && <p className="mt-0.5 text-xs text-slate-600">{a.note}</p>}
                           {a.actor_email && (
-                            <p className="mt-0.5 text-[10px] text-slate-400">{a.actor_email}</p>
+                            <p className="mt-0.5 text-xs text-slate-400">{a.actor_email}</p>
                           )}
                         </li>
                       ))}
@@ -1574,7 +1574,7 @@ export function PlatformOwnerPage({ onBack }: { onBack: () => void }) {
                 <h2 className="truncate text-sm font-bold text-slate-900">
                   {schoolNameById(previewProof.proof.school_id)} · {formatNaira(previewProof.proof.amount_ngn)}
                 </h2>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-xs text-slate-500">
                   {previewProof.proof.months} month{previewProof.proof.months === 1 ? '' : 's'} ·{' '}
                   {previewProof.proof.bank_reference || 'No bank reference'}
                 </p>

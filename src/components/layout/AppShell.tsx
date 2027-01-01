@@ -1,20 +1,19 @@
 import { EditMyName } from '../shared/EditMyName';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   Bell,
-  Building2,
-  Check,
   ChevronDown,
-  Clock,
   HelpCircle,
   LogOut,
   Menu,
-  MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
-  X,
+  ChevronRight,
 } from 'lucide-react';
+import { Chips } from '../ui/Chips';
+import { textLink } from '../ui/buttons';
 import { useAuth } from '../../context/AuthContext';
 import { useAdminReminders } from '../../hooks/useAdminReminders';
 import type { AttentionItem } from '../../lib/attention';
@@ -27,6 +26,9 @@ import { SchoolMark } from '../ui/SchoolMark';
 import { InstallAppButton, InstallBanner } from '../ui/InstallApp';
 import { SubscriptionBanner } from '../subscription/SubscriptionGate';
 import { useToast } from '../ui/Toast';
+import { openSearch } from '../../lib/openSearch';
+import { BandContext, useAppSurface, type BandSlots } from './Band';
+import { VoiceFieldButton } from '../ui/VoiceFieldButton';
 
 export interface RemindersConfig {
   items: AttentionItem[];
@@ -189,6 +191,17 @@ export function AppShell({
     markAllNotificationsRead,
   } = useAuth();
   const { notify } = useToast();
+  useAppSurface();
+  const [titleSlot, setTitleSlot] = useState<HTMLElement | null>(null);
+  const [bandSlot, setBandSlot] = useState<HTMLElement | null>(null);
+  const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
+  const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
+  const [back, setBackState] = useState<(() => void) | null>(null);
+  const setBack = useCallback((next: (() => void) | null) => setBackState(() => next), []);
+  const slots = useMemo<BandSlots>(
+    () => ({ title: titleSlot, band: bandSlot, actions: actionsSlot, bar: barSlot, setBack }),
+    [titleSlot, bandSlot, actionsSlot, barSlot, setBack]
+  );
   const isGraceReadOnly = subscription?.status === 'grace';
   const isAdmin =
     activeMembership?.role === 'super_admin' ||
@@ -218,7 +231,6 @@ export function AppShell({
   const [notifOpen, setNotifOpen] = useState(false);
   const [bellTab, setBellTab] = useState<'notifications' | 'reminders'>('notifications');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [navSearch, setNavSearch] = useState('');
   const [helpOpen, setHelpOpen] = useState(false);
   const [helpArticleId, setHelpArticleId] = useState<string | null>(null);
 
@@ -246,14 +258,19 @@ export function AppShell({
     window.scrollTo({ top: 0 });
   }, [activeTab]);
 
-  // Close mobile drawer on Escape
+  // Close the phone menu on Escape, and keep the page behind it still.
   useEffect(() => {
     if (!mobileMenuOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setMobileMenuOpen(false);
     };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = previousOverflow;
+    };
   }, [mobileMenuOpen]);
 
   const termMissing = !currentAcademicSession || !currentTerm;
@@ -262,12 +279,11 @@ export function AppShell({
   const groupedItems = useMemo(() => {
     const groups = new Map<string, NavItem[]>();
     navItems.forEach((item) => {
-      if (navSearch && !item.label.toLowerCase().includes(navSearch.toLowerCase())) return;
-      const group = item.group || 'More';
+      const group = item.group || '';
       groups.set(group, [...(groups.get(group) || []), item]);
     });
     return [...groups.entries()];
-  }, [navItems, navSearch]);
+  }, [navItems]);
 
   const visibleBottomTabs = useMemo(
     () => (mobileBottomTabs || []).slice(0, 4),
@@ -277,291 +293,273 @@ export function AppShell({
   const handleNavClick = (item: NavItem) => {
     if (item.onClick) {
       item.onClick();
+    } else if (back && item.id === activeTab) {
+      back();
     } else {
       onSelectTab(item.id);
     }
     setMobileMenuOpen(false);
-    setNavSearch('');
   };
 
-  const renderNavigation = (compact = false) => (
-    <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4" aria-label="Primary navigation">
+  const schoolName = activeSchool?.name || schoolIdentity.name;
+  const logoUrl = activeSchool?.logo_url || schoolIdentity.logoUrl;
+  const homeTab = navItems[0];
+  const onHome = activeTab === homeTab?.id;
+  const currentLabel = navItems.find((item) => item.id === activeTab)?.label || '';
+  const inMenu = mobileMenuOpen || !visibleBottomTabs.some((t) => t.id === activeTab);
+
+  const schoolSwitcher = memberships.length > 1 && (
+    <label className="relative block">
+      <span className="sr-only">Switch school</span>
+      <select
+        value={activeSchool?.id || ''}
+        onChange={(e) => switchSchool(e.target.value)}
+        className="min-h-[44px] w-full appearance-none rounded-xl border border-slate-300 bg-white pl-3 pr-9 text-sm font-semibold text-slate-900"
+      >
+        {memberships.map((m) => (
+          <option key={m.id} value={m.school_id}>{m.school?.name || m.school_id}</option>
+        ))}
+      </select>
+      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-600" />
+    </label>
+  );
+
+  const openHelp = () => {
+    setHelpArticleId(null);
+    setMobileMenuOpen(false);
+    setHelpOpen(true);
+  };
+
+  const renderSidebarNav = (compact: boolean) => (
+    <nav className="flex-1 overflow-y-auto px-3 pb-4" aria-label="Primary navigation">
       {groupedItems.map(([group, items]) => (
-        <section key={group}>
-          {!compact && <p className="mb-1.5 px-3 text-[11px] font-semibold tracking-wide text-slate-500">{group}</p>}
-          <div className="space-y-1">
-            {items.map((item) => {
-              const Icon = item.icon;
-              const active = !item.onClick && activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-tour={`nav-${item.id}`}
-                  onClick={() => handleNavClick(item)}
-                  title={compact ? item.label : undefined}
-                  aria-current={active ? 'page' : undefined}
-                  className={`group flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-medium transition-colors duration-150 ${
-                    active
-                      ? 'bg-blue-50 font-semibold text-blue-700 ring-1 ring-blue-100'
-                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
-                  } ${compact ? 'justify-center px-2' : ''}`}
-                >
-                  <Icon className={`h-[18px] w-[18px] shrink-0 ${active ? 'text-blue-700' : 'text-slate-500 group-hover:text-slate-700'}`} />
-                  {!compact && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
-                  {!compact && item.badge && (
-                    <span className="shrink-0 rounded-md bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-700 tabular-nums">
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+        <section key={group || 'home'} className="mb-2">
+          {!compact && group && <p className="px-3 pb-1 pt-2 text-xs text-white/75">{group}</p>}
+          {items.map((item) => {
+            const Icon = item.icon;
+            const active = !item.onClick && activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-tour={`nav-${item.id}`}
+                onClick={() => handleNavClick(item)}
+                title={compact ? item.label : undefined}
+                aria-label={compact ? item.label : undefined}
+                aria-current={active ? 'page' : undefined}
+                className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3 text-left text-sm transition-colors ${
+                  active ? 'bg-white font-bold text-brand' : 'font-medium text-white hover:bg-white/10'
+                } ${compact ? 'justify-center px-2' : ''}`}
+              >
+                <Icon className="h-5 w-5 shrink-0" />
+                {!compact && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
+                {!compact && item.badge && (
+                  <span className={`shrink-0 text-xs font-bold ${active ? '' : 'text-white/80'}`}>{item.badge}</span>
+                )}
+              </button>
+            );
+          })}
         </section>
       ))}
-      {groupedItems.length === 0 && <p className="px-3 py-5 text-xs text-slate-500">No matching pages.</p>}
     </nav>
   );
 
-  const schoolName = activeSchool?.name || schoolIdentity.name;
+  const tileCls =
+    'flex min-h-[78px] flex-col items-start justify-between gap-2 rounded-xl bg-slate-100 p-3 text-left text-sm font-semibold leading-tight text-slate-900 transition-colors hover:bg-slate-200';
 
   return (
-    <div className="min-h-[100dvh] bg-slate-50 lg:flex">
-      {/* Desktop navigation */}
-      <aside className={`no-print sticky top-0 hidden h-[100dvh] shrink-0 flex-col border-r border-slate-200 bg-white transition-[width] duration-200 lg:flex ${sidebarCollapsed ? 'w-[76px]' : 'w-[260px]'}`}>
-        <div className={`flex h-[68px] shrink-0 items-center border-b border-slate-100 ${sidebarCollapsed ? 'justify-center px-2' : 'gap-3 px-5'}`}>
-          <SchoolMark size="sm" name={schoolName} logoUrl={activeSchool?.logo_url || schoolIdentity.logoUrl} />
-          {!sidebarCollapsed && (
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-display text-[14px] font-bold tracking-tight text-slate-900">{activeSchool?.name || schoolIdentity.shortName}</p>
-              <p className="mt-0.5 truncate text-[11px] font-medium text-slate-500">{roleLabel}</p>
-            </div>
-          )}
+    <BandContext.Provider value={slots}>
+    <div className="min-h-[100dvh] bg-white lg:flex">
+      {/* Computer: side menu on the school's colour */}
+      <aside className={`no-print sticky top-0 hidden h-[100dvh] shrink-0 flex-col bg-brand text-white transition-[width] duration-200 lg:flex ${sidebarCollapsed ? 'w-[76px]' : 'w-[250px]'}`}>
+        <div className={`flex min-h-[84px] shrink-0 items-center ${sidebarCollapsed ? 'justify-center px-2' : 'gap-3 px-5'}`}>
+          <SchoolMark size="md" name={schoolName} logoUrl={logoUrl} />
+          {!sidebarCollapsed && <p className="line-clamp-2 min-w-0 flex-1 font-display text-base font-bold leading-tight">{schoolName}</p>}
         </div>
+        {!sidebarCollapsed && schoolSwitcher && <div className="px-4 pb-3">{schoolSwitcher}</div>}
 
-        {!sidebarCollapsed && memberships.length > 1 && (
-          <div className="px-4 pt-3">
-            <label className="mb-1 block text-xs font-medium text-slate-500">Switch school</label>
-            <div className="relative">
-              <Building2 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <select
-                value={activeSchool?.id || ''}
-                onChange={(e) => switchSchool(e.target.value)}
-                className="min-h-[44px] w-full appearance-none rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-8 text-xs font-semibold text-slate-700 outline-none transition focus:border-brand focus:bg-white"
-              >
-                {memberships.map((m) => (
-                  <option key={m.id} value={m.school_id}>{m.school?.name || m.school_id}</option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-            </div>
-          </div>
-        )}
+        {renderSidebarNav(sidebarCollapsed)}
 
-        {!sidebarCollapsed && navItems.length > 7 && (
-          <div className="px-4 pt-3">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                value={navSearch}
-                onChange={(e) => setNavSearch(e.target.value)}
-                placeholder="Find page"
-                aria-label="Search navigation"
-                className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs outline-none transition placeholder:text-slate-400 focus:border-brand focus:bg-white"
-              />
-            </div>
-          </div>
-        )}
-
-        {renderNavigation(sidebarCollapsed)}
-
-        <div className="shrink-0 border-t border-slate-100 p-3">
-          <div className={`flex items-center rounded-xl bg-slate-50 p-2 ${sidebarCollapsed ? 'justify-center' : 'gap-2.5'}`}>
+        <div className="shrink-0 space-y-1 border-t border-white/15 p-3">
+          <div className={`flex items-center py-1 ${sidebarCollapsed ? 'justify-center' : 'gap-2.5 pl-1'}`}>
             <Avatar name={profile?.full_name || 'User'} src={profile?.avatar_url} size="sm" />
             {!sidebarCollapsed && (
               <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-bold text-slate-800">{profile?.full_name || 'Account'}</p>
-                <p className="truncate text-[11px] text-slate-500">{profile?.email}</p>
+                <p className="truncate text-sm font-bold">{profile?.full_name || 'Account'}</p>
+                <p className="truncate text-xs text-white/75">{roleLabel}</p>
               </div>
             )}
             {!sidebarCollapsed && (
               <button
                 type="button"
-                onClick={signOut}
-                title="Sign out"
-                aria-label="Sign out"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-red-50 hover:text-red-600"
+                onClick={() => setSidebarCollapsed(true)}
+                title="Make the menu smaller"
+                aria-label="Make the menu smaller"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white hover:bg-white/10"
               >
-                <LogOut className="h-4 w-4" />
+                <PanelLeftClose className="h-5 w-5" />
               </button>
             )}
           </div>
-          <div className="mt-2"><InstallAppButton compact={sidebarCollapsed} /></div>
+          <InstallAppButton compact={sidebarCollapsed} />
           <button
             type="button"
-            onClick={() => setSidebarCollapsed((v) => !v)}
-            className="mt-2 flex min-h-[40px] w-full items-center justify-center gap-2 rounded-lg text-xs font-semibold text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
-            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            onClick={signOut}
+            title={sidebarCollapsed ? 'Sign out' : undefined}
+            aria-label="Sign out"
+            className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3 text-sm font-medium text-white hover:bg-white/10 ${sidebarCollapsed ? 'justify-center px-2' : ''}`}
           >
-            {sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <><PanelLeftClose className="h-4 w-4" /> Collapse menu</>}
+            <LogOut className="h-5 w-5" />
+            {!sidebarCollapsed && <span>Sign out</span>}
           </button>
           {sidebarCollapsed && (
             <button
               type="button"
-              onClick={signOut}
-              title="Sign out"
-              aria-label="Sign out"
-              className="mt-1 flex min-h-[40px] w-full items-center justify-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-600"
+              onClick={() => setSidebarCollapsed(false)}
+              title="Make the menu wider"
+              aria-label="Make the menu wider"
+              className="flex min-h-[44px] w-full items-center justify-center rounded-xl text-white hover:bg-white/10"
             >
-              <LogOut className="h-4 w-4" />
+              <PanelLeftOpen className="h-5 w-5" />
             </button>
           )}
         </div>
       </aside>
 
-      {/* Mobile grouped "More" sheet / drawer */}
+      {/* Phone: the Menu page. The bottom bar stays in place under it. */}
       {mobileMenuOpen && (
-        <div className="no-print fixed inset-0 z-50 flex items-end lg:hidden" role="dialog" aria-modal="true" aria-label="More pages">
-          <button
-            type="button"
-            className="fixed inset-0 bg-slate-950/45 backdrop-blur-[2px]"
-            onClick={() => setMobileMenuOpen(false)}
-            aria-label="Close navigation"
-          />
-          <aside className="relative flex max-h-[88dvh] w-full flex-col rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl">
-            <div className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-slate-300" aria-hidden="true" />
-            <div className="flex h-[60px] shrink-0 items-center justify-between border-b border-slate-100 px-4">
-              <div className="flex min-w-0 items-center gap-3">
-                <SchoolMark size="sm" name={schoolName} logoUrl={activeSchool?.logo_url || schoolIdentity.logoUrl} />
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-bold text-slate-900">{activeSchool?.name || schoolIdentity.shortName}</p>
-                  <p className="text-[11px] text-slate-500">{roleLabel}</p>
-                </div>
+        <div
+          className="no-print fixed inset-x-0 top-0 z-40 overflow-y-auto overscroll-contain bg-white lg:hidden"
+          style={{ bottom: 'calc(65px + env(safe-area-inset-bottom))' }}
+          role="dialog"
+          aria-label="Menu"
+        >
+          <div className="space-y-4 bg-brand px-5 pb-5 pt-[calc(16px+env(safe-area-inset-top))] text-white">
+            <div className="flex items-center gap-3">
+              <Avatar name={profile?.full_name || 'User'} src={profile?.avatar_url} size="md" tone="accent" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-lg font-bold leading-tight">{profile?.full_name || 'Account'}</p>
+                <p className="truncate text-sm text-white/80">{roleLabel}</p>
               </div>
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(false)}
-                className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
-                aria-label="Close menu"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            {memberships.length > 1 && (
-              <div className="px-4 pt-3">
-                <label className="mb-1 block text-xs font-medium text-slate-500">Active school</label>
-                <select
-                  value={activeSchool?.id || ''}
-                  onChange={(e) => switchSchool(e.target.value)}
-                  className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-700"
-                >
-                  {memberships.map((m) => (
-                    <option key={m.id} value={m.school_id}>{m.school?.name || m.school_id}</option>
-                  ))}
-                </select>
-              </div>
-            )}
-            {navItems.length > 7 && (
-              <div className="px-4 pt-3">
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    value={navSearch}
-                    onChange={(e) => setNavSearch(e.target.value)}
-                    placeholder="Find page"
-                    aria-label="Search navigation"
-                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-brand focus:bg-white"
-                  />
-                </div>
-              </div>
-            )}
-            {renderNavigation(false)}
-            <div className="border-t border-slate-100 p-4">
-              <div className="mb-3 flex items-center gap-3">
-                <Avatar name={profile?.full_name || 'User'} src={profile?.avatar_url} size="sm" />
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-bold text-slate-800">{profile?.full_name}</p>
-                  <p className="truncate text-[11px] text-slate-500">{profile?.email}</p>
-                </div>
-              </div>
-              <EditMyName />
-              <div className="mb-2"><InstallAppButton /></div>
               <button
                 type="button"
                 onClick={signOut}
-                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-slate-100 text-sm font-semibold text-slate-700 transition hover:bg-red-50 hover:text-red-600"
+                className="min-h-[44px] shrink-0 rounded-xl border border-white/60 px-4 text-sm font-bold hover:bg-white/10"
               >
-                <LogOut className="h-4 w-4" /> Sign out
+                Sign out
               </button>
             </div>
-          </aside>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                openSearch();
+              }}
+              className="flex min-h-[50px] w-full items-center gap-3 rounded-xl bg-white px-4 text-left text-base text-slate-600"
+            >
+              <Search className="h-5 w-5 shrink-0 text-slate-700" />
+              {isAdmin ? 'Find a page or a student' : 'Find a page'}
+            </button>
+            {schoolSwitcher}
+          </div>
+
+          <nav className="space-y-6 px-5 py-5" aria-label="All pages">
+            {groupedItems.map(([group, items]) => {
+              const tiles = items.filter((item) => item !== homeTab);
+              if (tiles.length === 0) return null;
+              const columns = tiles.length === 2 || tiles.length === 4 ? 'grid-cols-2' : 'grid-cols-3';
+              return (
+                <section key={group || 'home'}>
+                  {group && <h2 className="mb-2.5 text-base font-bold">{group}</h2>}
+                  <div className={`grid gap-2 ${columns}`}>
+                    {tiles.map((item) => {
+                      const Icon = item.icon;
+                      const active = !item.onClick && activeTab === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          data-tour={`nav-${item.id}`}
+                          onClick={() => handleNavClick(item)}
+                          aria-current={active ? 'page' : undefined}
+                          className={`${tileCls} ${active ? 'ring-2 ring-inset ring-brand' : ''}`}
+                        >
+                          <Icon className="h-5 w-5 text-brand" />
+                          <span>
+                            {item.label}
+                            {item.badge && <span className="ml-1.5 font-medium text-slate-600">{item.badge}</span>}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+            <section className="space-y-2 border-t border-slate-200 pt-5">
+              <button
+                type="button"
+                onClick={openHelp}
+                className="flex min-h-[48px] w-full items-center gap-3 rounded-xl bg-slate-100 px-4 text-left text-sm font-semibold hover:bg-slate-200"
+              >
+                <HelpCircle className="h-5 w-5 text-brand" />
+                Help and guides
+              </button>
+              <InstallAppButton />
+              <EditMyName />
+            </section>
+          </nav>
         </div>
       )}
 
-      {/* Main application area */}
+      {/* Page */}
       <div className="flex min-h-[100dvh] min-w-0 flex-1 flex-col">
-        <header className="no-print sticky top-0 z-30 flex h-[56px] shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white/95 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-md sm:h-[64px] sm:gap-3 sm:px-6 lg:px-8">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <button
-              type="button"
-              data-tour="mobile-menu"
-              onClick={() => setMobileMenuOpen(true)}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-50 lg:hidden"
-              aria-label="Open menu"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <Building2 className="hidden h-4 w-4 shrink-0 text-blue-700 sm:block" />
-                <span className="truncate text-sm font-bold text-slate-900">{schoolName}</span>
+        <header className="no-print sticky top-0 z-30 shrink-0 bg-brand pt-[env(safe-area-inset-top)] text-white lg:static lg:bg-white lg:pt-0 lg:text-slate-900">
+          <div className="mx-auto flex h-16 w-full max-w-[1440px] items-center gap-1 pl-5 pr-3 lg:h-auto lg:min-h-[104px] lg:flex-wrap lg:gap-3 lg:px-10 lg:py-5">
+            {onHome ? (
+              <div className="flex min-w-0 flex-1 items-center gap-3 lg:hidden">
+                <SchoolMark size="sm" name={schoolName} logoUrl={logoUrl} />
+                <p className="truncate font-display text-base font-bold">{schoolName}</p>
               </div>
-              <p className="hidden truncate text-[11px] text-slate-500 sm:block">
-                {roleLabel}
-                <span className="mx-1.5 text-slate-300">·</span>
-                {termMissing && termFixTab ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSelectTab(termFixTab);
-                      setMobileMenuOpen(false);
-                      setNavSearch('');
-                    }}
-                    className="font-semibold text-amber-700 underline underline-offset-2 hover:text-amber-800"
-                  >
-                    Set active session &amp; term
-                  </button>
-                ) : (
-                  <>
-                    {currentAcademicSession?.name || 'No active session'}
-                    <span className="mx-1.5 text-slate-300">·</span>
-                    {currentTerm?.name || 'No active term'}
-                  </>
-                )}
-              </p>
+            ) : (
+              <button
+                type="button"
+                onClick={() => (back ? back() : homeTab && onSelectTab(homeTab.id))}
+                aria-label={back ? 'Back' : `Back to ${homeTab?.label || 'the start'}`}
+                className="-ml-3 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl hover:bg-white/10 lg:hidden"
+              >
+                <ArrowLeft className="h-6 w-6" />
+              </button>
+            )}
+            {back && (
+              <button
+                type="button"
+                onClick={back}
+                aria-label="Back"
+                className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-xl border-2 border-brand text-brand hover:bg-slate-50 lg:flex"
+              >
+                <ArrowLeft className="h-5 w-5" />
+              </button>
+            )}
+            <div className={`min-w-0 flex-1 lg:block ${onHome ? 'hidden' : ''}`}>
+              <div ref={setTitleSlot} className="band-title min-w-0" />
+              <p className="band-title-fallback truncate font-display text-xl font-bold lg:text-[32px]">{currentLabel}</p>
             </div>
-          </div>
 
-          <div className="relative flex shrink-0 items-center gap-2">
-            {headerExtra}
-            <button
-              type="button"
-              data-tour="help-button"
-              onClick={() => {
-                setHelpArticleId(null);
-                setHelpOpen(true);
-              }}
-              aria-label="Help and guides"
-              title="Help"
-              className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-50"
-            >
-              <HelpCircle className="h-[18px] w-[18px]" />
-            </button>
-            <div className="hidden text-right sm:block">
-              <p className="text-[11px] font-semibold text-slate-700">{profile?.full_name || 'Welcome'}</p>
-              <p className="text-[11px] text-slate-500">{roleLabel}</p>
-            </div>
+            <div className="relative flex shrink-0 items-center gap-1 lg:flex-wrap lg:justify-end lg:gap-2.5">
+              <div ref={setActionsSlot} className="hidden flex-wrap items-center justify-end gap-2.5 empty:hidden lg:flex" />
+              <div ref={setBarSlot} className="bar-actions flex items-center gap-1 empty:hidden lg:hidden" />
+              <div className="bar-search contents">{headerExtra}</div>
+              <button
+                type="button"
+                data-tour="help-button"
+                onClick={openHelp}
+                aria-label="Help and guides"
+                title="Help"
+                className="hidden h-12 w-12 items-center justify-center rounded-xl border-2 border-brand bg-white text-brand hover:bg-slate-50 lg:flex"
+              >
+                <HelpCircle className="h-5 w-5" />
+              </button>
             <div className="relative">
               <button
                 type="button"
@@ -570,15 +568,15 @@ export function AppShell({
                   setNotifOpen(nextOpen);
                   if (nextOpen && showRemindersTab && refreshReminders) void refreshReminders();
                 }}
-                className={`relative flex h-11 w-11 items-center justify-center rounded-xl border transition ${
-                  notifOpen ? 'border-blue-200 bg-blue-50 text-blue-700' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                className={`relative flex h-11 w-11 items-center justify-center rounded-xl transition-colors hover:bg-white/10 lg:h-12 lg:w-12 lg:border-2 lg:border-brand lg:text-brand lg:hover:bg-slate-50 ${
+                  notifOpen ? 'bg-white/15 lg:bg-slate-100' : ''
                 }`}
                 aria-label={`Notifications${badgeCount > 0 ? `, ${badgeCount} unread` : ''}`}
                 aria-expanded={notifOpen}
               >
-                <Bell className="h-[18px] w-[18px]" />
+                <Bell className="h-[22px] w-[22px] lg:h-5 lg:w-5" />
                 {badgeCount > 0 && (
-                  <span className="absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-white bg-rose-600 px-1 text-[10px] font-bold text-white tabular-nums">
+                  <span className="absolute right-0 top-0 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-accent px-1 text-xs font-bold text-on-accent lg:-right-1.5 lg:-top-1.5">
                     {badgeCount > 9 ? '9+' : badgeCount}
                   </span>
                 )}
@@ -586,198 +584,136 @@ export function AppShell({
               {notifOpen && (
                 <>
                   <button type="button" className="fixed inset-0 z-40 cursor-default" onClick={() => setNotifOpen(false)} aria-label="Close notifications" />
-                  <div className="absolute right-0 top-12 z-50 w-[min(380px,calc(100vw-1.5rem))] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-900/10">
+                  <div className="absolute right-0 top-[52px] z-50 w-[min(420px,calc(100vw-1.5rem))] overflow-hidden rounded-2xl border border-slate-300 bg-white text-slate-900 shadow-xl">
                     {showRemindersTab ? (
-                      <div className="flex items-center gap-1 border-b border-slate-100 bg-slate-50/70 px-3 pt-2.5">
-                        <button
-                          type="button"
-                          onClick={() => setBellTab('notifications')}
-                          className={`min-h-[38px] flex-1 rounded-t-lg border-b-2 px-3 text-xs font-semibold transition ${
-                            bellTab === 'notifications'
-                              ? 'border-brand bg-white text-slate-900'
-                              : 'border-transparent text-slate-500 hover:text-slate-800'
-                          }`}
-                        >
-                          Notifications{unreadCount > 0 ? ` (${unreadCount})` : ''}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setBellTab('reminders')}
-                          className={`min-h-[38px] flex-1 rounded-t-lg border-b-2 px-3 text-xs font-semibold transition ${
-                            bellTab === 'reminders'
-                              ? 'border-brand bg-white text-slate-900'
-                              : 'border-transparent text-slate-500 hover:text-slate-800'
-                          }`}
-                        >
-                          Reminders{reminders.length > 0 ? ` (${reminders.length})` : ''}
-                        </button>
+                      <div className="border-b border-slate-200 px-5 py-3">
+                        <Chips<'notifications' | 'reminders'>
+                          label="Show"
+                          value={bellTab}
+                          onChange={setBellTab}
+                          options={[
+                            { id: 'notifications', label: `News${unreadCount > 0 ? ` ${unreadCount}` : ''}` },
+                            { id: 'reminders', label: `To do${reminders.length > 0 ? ` ${reminders.length}` : ''}` },
+                          ]}
+                        />
                       </div>
-                    ) : null}
+                    ) : (
+                      <p className="border-b border-slate-200 px-5 py-4 text-lg font-bold">Notifications</p>
+                    )}
 
-                    {(!showRemindersTab || bellTab === 'notifications') ? (
-                      <>
-                        <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-                          <div>
-                            <p className="text-sm font-bold text-slate-900">Notifications</p>
-                            <p className="text-xs text-slate-500 tabular-nums">{unreadCount} unread</p>
-                          </div>
-                          {unreadCount > 0 && (
-                            <button
-                              type="button"
-                              onClick={markAllNotificationsRead}
-                              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
-                            >
-                              <Check className="h-3.5 w-3.5" /> Mark all read
-                            </button>
-                          )}
-                        </div>
-                        <div className="max-h-[min(420px,65dvh)] divide-y divide-slate-100 overflow-y-auto">
-                          {notifications.length === 0 ? (
-                            <div className="px-5 py-10 text-center">
-                              <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-slate-100">
-                                <Bell className="h-5 w-5 text-slate-400" />
-                              </div>
-                              <p className="text-xs font-semibold text-slate-700">All caught up</p>
-                              <p className="mt-1 text-xs text-slate-500">New updates will appear here.</p>
-                            </div>
-                          ) : (
-                            notifications.map((n) => {
+                    {!showRemindersTab || bellTab === 'notifications' ? (
+                      <div className="max-h-[min(480px,65dvh)] overflow-y-auto px-5">
+                        {unreadCount > 0 && (
+                          <button type="button" onClick={markAllNotificationsRead} className={textLink}>
+                            Mark all as read
+                          </button>
+                        )}
+                        {notifications.length === 0 ? (
+                          <p className="py-10 text-center text-slate-600">Nothing new.</p>
+                        ) : (
+                          <ul className="divide-y divide-slate-200">
+                            {notifications.map((n) => {
                               const targetTab = resolveNotificationTab(n, navItems);
                               return (
-                                <button
-                                  key={n.id}
-                                  type="button"
-                                  onClick={() => {
-                                    void markNotificationRead(n.id);
-                                    if (targetTab) {
-                                      onSelectTab(targetTab);
-                                    }
-                                    setNotifOpen(false);
-                                  }}
-                                  className={`block w-full px-4 py-3.5 text-left transition hover:bg-slate-50 ${!n.is_read ? 'bg-blue-50/50' : 'bg-white'}`}
-                                >
-                                  <div className="flex items-start justify-between gap-3">
-                                    <span className="text-xs font-bold text-slate-900">{n.title}</span>
-                                    <span className="shrink-0 text-[11px] text-slate-500 tabular-nums">{formatDateTime(n.created_at)}</span>
-                                  </div>
-                                  <p className="mt-1 text-xs leading-relaxed text-slate-600">{n.message}</p>
-                                  <div className="mt-1.5 flex items-center justify-between gap-2">
-                                    {!n.is_read ? (
-                                      <span className="inline-block text-[11px] font-semibold text-blue-700">Unread</span>
-                                    ) : (
-                                      <span />
-                                    )}
-                                    {targetTab && (
-                                      <span className="text-[11px] font-semibold text-slate-500">
-                                        Open →
+                                <li key={n.id}>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void markNotificationRead(n.id);
+                                      if (targetTab) onSelectTab(targetTab);
+                                      setNotifOpen(false);
+                                    }}
+                                    className="flex w-full items-start gap-3 py-3.5 text-left hover:bg-slate-50"
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${n.is_read ? 'bg-slate-200' : 'bg-accent'}`}
+                                    />
+                                    <span className="min-w-0 flex-1">
+                                      <span className={`block ${n.is_read ? '' : 'font-bold'}`}>
+                                        {n.title}
+                                        {!n.is_read && <span className="sr-only"> (not read)</span>}
                                       </span>
-                                    )}
-                                  </div>
-                                </button>
+                                      <span className="block text-sm text-slate-600">{n.message}</span>
+                                      <span className="mt-0.5 block text-[13px] text-slate-500">{formatDateTime(n.created_at)}</span>
+                                    </span>
+                                    {targetTab && <ChevronRight className="mt-0.5 h-5 w-5 shrink-0 text-slate-500" />}
+                                  </button>
+                                </li>
                               );
-                            })
-                          )}
-                        </div>
-                      </>
+                            })}
+                          </ul>
+                        )}
+                      </div>
                     ) : (
-                      <>
-                        <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-                          <div>
-                            <p className="text-sm font-bold text-slate-900">Reminders</p>
-                            <p className="text-xs text-slate-500 tabular-nums">
-                              {reminders.length} active{hiddenRemindersCount > 0 ? ` · ${hiddenRemindersCount} hidden` : ''}
-                            </p>
-                          </div>
-                          {hiddenRemindersCount > 0 && (
-                            <button
-                              type="button"
-                              onClick={resetHiddenReminders}
-                              className="text-[11px] font-semibold text-brand hover:underline"
-                            >
-                              Show {hiddenRemindersCount} hidden
-                            </button>
-                          )}
-                        </div>
-                        <div className="max-h-[min(420px,65dvh)] divide-y divide-slate-100 overflow-y-auto">
-                          {remindersLoading && reminders.length === 0 ? (
-                            <p className="px-4 py-8 text-center text-xs text-slate-500">Checking reminders...</p>
-                          ) : reminders.length === 0 ? (
-                            <div className="px-5 py-10 text-center">
-                              <p className="text-xs font-semibold text-emerald-700">All caught up</p>
-                              <p className="mt-1 text-xs text-slate-500">Nothing needs action right now.</p>
-                            </div>
-                          ) : (
-                            reminders.map((item) => (
-                              <div key={item.key} className="px-4 py-3 hover:bg-slate-50">
+                      <div className="max-h-[min(480px,65dvh)] overflow-y-auto px-5">
+                        {remindersLoading && reminders.length === 0 ? (
+                          <p className="py-10 text-center text-slate-600">Loading...</p>
+                        ) : reminders.length === 0 ? (
+                          <p className="py-10 text-center text-slate-600">Nothing to do right now.</p>
+                        ) : (
+                          <ul className="divide-y divide-slate-200">
+                            {reminders.map((item) => (
+                              <li key={item.key} className="py-2">
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    if (onSelectReminder) {
-                                      onSelectReminder(item);
-                                    } else {
-                                      onSelectTab(item.tab);
-                                    }
+                                    if (onSelectReminder) onSelectReminder(item);
+                                    else onSelectTab(item.tab);
                                     setNotifOpen(false);
                                   }}
-                                  className="flex w-full items-start gap-2.5 text-left"
+                                  className="flex w-full items-start gap-3 pt-1.5 text-left hover:bg-slate-50"
                                 >
                                   <span
-                                    aria-label={item.level}
-                                    className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-                                      item.level === 'urgent' ? 'bg-red-600' : item.level === 'soon' ? 'bg-amber-500' : 'bg-slate-400'
+                                    aria-hidden="true"
+                                    className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${
+                                      item.level === 'urgent' ? 'bg-red-700' : item.level === 'soon' ? 'bg-amber-500' : 'bg-slate-400'
                                     }`}
                                   />
                                   <span className="min-w-0 flex-1">
-                                    <span className="block text-xs font-bold text-slate-900">{item.label}</span>
-                                    <span className="mt-0.5 block text-[11px] text-slate-500">{item.detail}</span>
-                                    <span className="mt-1 inline-block text-[11px] font-semibold text-brand">{item.action} →</span>
+                                    <span className="block font-bold">{item.label}</span>
+                                    <span className="block text-sm text-slate-600">{item.detail}</span>
                                   </span>
+                                  <ChevronRight className="mt-0.5 h-5 w-5 shrink-0 text-slate-500" />
                                 </button>
-                                <div className="mt-2 flex items-center justify-end gap-1 text-[11px] text-slate-500">
-                                  <button
-                                    type="button"
-                                    onClick={() => snoozeReminder(item.key, 1)}
-                                    title="Snooze for 1 day"
-                                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 hover:bg-slate-200/70 hover:text-slate-800"
-                                  >
-                                    <Clock className="h-3 w-3" />
-                                    <span>1d</span>
+                                <div className="ml-5 flex flex-wrap gap-x-5 text-sm text-slate-600">
+                                  <button type="button" onClick={() => snoozeReminder(item.key, 1)} className="min-h-[44px] underline underline-offset-4">
+                                    Tell me tomorrow
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => snoozeReminder(item.key, 7)}
-                                    title="Snooze for 1 week"
-                                    className="inline-flex min-h-[32px] items-center rounded-lg px-2 hover:bg-slate-200/70 hover:text-slate-800"
-                                  >
-                                    1w
+                                  <button type="button" onClick={() => snoozeReminder(item.key, 7)} className="min-h-[44px] underline underline-offset-4">
+                                    Next week
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => dismissReminder(item.key)}
-                                    title="Dismiss"
-                                    aria-label={`Dismiss ${item.label}`}
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-slate-200/70 hover:text-slate-800"
+                                    aria-label={`Hide ${item.label}`}
+                                    className="min-h-[44px] underline underline-offset-4"
                                   >
-                                    <X className="h-3.5 w-3.5" />
+                                    Hide
                                   </button>
                                 </div>
-                              </div>
-                            ))
-                          )}
-                        </div>
-                      </>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {hiddenRemindersCount > 0 && (
+                          <button type="button" onClick={resetHiddenReminders} className={textLink}>
+                            Show {hiddenRemindersCount} hidden
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 </>
               )}
             </div>
-            <div className="hidden h-8 w-px bg-slate-200 sm:block" />
-            <div className="hidden sm:block"><Avatar name={profile?.full_name || 'User'} src={profile?.avatar_url} size="sm" /></div>
+            </div>
           </div>
         </header>
+        <div ref={setBandSlot} className="no-print bg-brand text-white empty:hidden lg:hidden" />
 
         <main
-          className={`min-w-0 flex-1 px-3.5 py-4 sm:px-6 sm:py-6 lg:px-8 ${visibleBottomTabs.length > 0 ? 'pb-[calc(84px+env(safe-area-inset-bottom))] lg:pb-8' : ''}`}
+          className={`min-w-0 flex-1 px-5 py-5 lg:px-10 lg:pt-2 ${visibleBottomTabs.length > 0 ? 'pb-[calc(96px+env(safe-area-inset-bottom))] lg:pb-10' : ''}`}
           onSubmitCapture={(e) => {
             if (isGraceReadOnly) {
               e.preventDefault();
@@ -789,6 +725,18 @@ export function AppShell({
           <div className="mx-auto w-full max-w-[1440px]">
             <InstallBanner />
             <SubscriptionBanner />
+            {termMissing && termFixTab && activeTab !== termFixTab && (
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-xl bg-amber-50 px-4 py-2 text-sm text-amber-950">
+                <p>Choose the current session and term so records go to the right place.</p>
+                <button
+                  type="button"
+                  onClick={() => onSelectTab(termFixTab)}
+                  className="min-h-[44px] font-bold underline underline-offset-4"
+                >
+                  Set the term
+                </button>
+              </div>
+            )}
             {activeSchool && user && (
               <PageTip scope={`${activeSchool.id}:${user.id}`} role={resolvedHelpRole} tab={activeTab} />
             )}
@@ -798,53 +746,27 @@ export function AppShell({
 
         {visibleBottomTabs.length > 0 && (
           <nav
-            className="no-print fixed bottom-0 left-0 right-0 z-30 grid border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_rgba(15,23,42,0.05)] backdrop-blur-lg lg:hidden"
-            style={{ gridTemplateColumns: `repeat(${visibleBottomTabs.length + 1}, minmax(0, 1fr))` }}
-            aria-label="Quick navigation"
+            className="no-print fixed bottom-0 left-0 right-0 z-30 flex border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] lg:hidden"
+            aria-label="Main pages"
           >
-            {visibleBottomTabs.map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  data-tour={`nav-${tab.id}`}
-                  onClick={() => handleNavClick(tab)}
-                  aria-current={active ? 'page' : undefined}
-                  className={`relative flex min-h-[60px] flex-col items-center justify-center gap-0.5 px-1 text-[11px] font-semibold transition ${
-                    active ? 'text-blue-700' : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <span className={`flex h-7 w-10 items-center justify-center rounded-xl transition ${active ? 'bg-blue-50' : ''}`}>
-                    <Icon className="h-[19px] w-[19px]" />
-                  </span>
-                  <span className="max-w-full truncate whitespace-nowrap leading-tight">{tab.label}</span>
-                  {active && <span className="absolute top-0 h-0.5 w-7 rounded-full bg-blue-700" />}
-                </button>
-              );
-            })}
-            {(() => {
-              const inMore = !visibleBottomTabs.some((t) => t.id === activeTab);
-              return (
-                <button
-                  type="button"
-                  data-tour="mobile-more"
-                  onClick={() => setMobileMenuOpen(true)}
-                  aria-label="More pages"
-                  aria-current={inMore ? 'page' : undefined}
-                  className={`relative flex min-h-[60px] flex-col items-center justify-center gap-0.5 px-1 text-[11px] font-semibold transition ${
-                    inMore ? 'text-blue-700' : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <span className={`flex h-7 w-10 items-center justify-center rounded-xl transition ${inMore ? 'bg-blue-50' : ''}`}>
-                    <MoreHorizontal className="h-[19px] w-[19px]" />
-                  </span>
-                  <span className="max-w-full truncate whitespace-nowrap leading-tight">More</span>
-                  {inMore && <span className="absolute top-0 h-0.5 w-7 rounded-full bg-blue-700" />}
-                </button>
-              );
-            })()}
+            {visibleBottomTabs.map((tab) => (
+              <BottomTab
+                key={tab.id}
+                icon={tab.icon}
+                label={tab.label}
+                active={!inMenu && activeTab === tab.id}
+                tour={`nav-${tab.id}`}
+                onClick={() => handleNavClick(tab)}
+              />
+            ))}
+            <BottomTab
+              icon={Menu}
+              label="Menu"
+              active={inMenu}
+              tour="mobile-more"
+              expanded={mobileMenuOpen}
+              onClick={() => setMobileMenuOpen((v) => !v)}
+            />
           </nav>
         )}
       </div>
@@ -860,6 +782,41 @@ export function AppShell({
         onNavigate={(tab) => onSelectTab(tab)}
         initialArticleId={helpArticleId}
       />
+      <VoiceFieldButton />
     </div>
+    </BandContext.Provider>
+  );
+}
+
+function BottomTab({
+  icon: Icon,
+  label,
+  active,
+  tour,
+  expanded,
+  onClick,
+}: {
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  active: boolean;
+  tour: string;
+  expanded?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-tour={tour}
+      onClick={onClick}
+      aria-current={active && expanded === undefined ? 'page' : undefined}
+      aria-expanded={expanded}
+      className={`relative flex min-h-[64px] min-w-0 flex-auto flex-col items-center justify-center gap-1 px-0.5 text-[13px] leading-none ${
+        active ? 'font-bold text-brand' : 'font-medium text-slate-600'
+      }`}
+    >
+      {active && <span aria-hidden="true" className="absolute -top-px h-1 w-8 rounded-b bg-accent" />}
+      <Icon className="h-6 w-6" />
+      <span className="max-w-full truncate py-0.5">{label}</span>
+    </button>
   );
 }

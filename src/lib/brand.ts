@@ -47,6 +47,8 @@ export function applyThemeConfig(raw?: Partial<SchoolThemeConfig> | null): Schoo
   root.style.setProperty('--on-accent', contrastRatio(cfg.brand_primary, cfg.brand_accent) >= 4.5 ? cfg.brand_primary : onAccent);
   root.style.setProperty('--theme-font-display', fonts.display);
   root.style.setProperty('--theme-font-sans', fonts.body);
+  root.style.setProperty('--app-font-display', fonts.app || fonts.display);
+  root.style.setProperty('--app-font-sans', fonts.app || fonts.body);
   root.style.setProperty('--theme-radius-md', corners.radiusMd);
   root.style.setProperty('--theme-radius-lg', corners.radiusLg);
   root.style.setProperty('--theme-radius-xl', corners.radiusXl);

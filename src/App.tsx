@@ -14,7 +14,7 @@ import { PWAUpdatePrompt } from './components/ui/PWAUpdatePrompt';
 import { SuspendedScreen } from './components/subscription/SubscriptionGate';
 import { PlatformOwnerPage } from './components/platform/PlatformOwnerPage';
 import { Fold } from './components/ui/Fold';
-import { useOnlineStatus } from './hooks/usePWAInstall';
+import { useNet } from './hooks/useOffline';
 import { ToastProvider, useToast } from './components/ui/Toast';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { isSupabaseConfigured, requireSupabase } from './lib/supabase';
@@ -403,7 +403,7 @@ function OfflineFallbackScreen({ schoolName, onRetry }: { schoolName: string; on
         </div>
         <h1 className="mt-4 text-2xl font-bold tracking-tight">You&apos;re offline</h1>
         <p className="mt-2 text-sm leading-relaxed text-slate-600">
-          Turn on your data or Wi-Fi to open {schoolName}.
+          Turn on your data or Wi-Fi to open {schoolName}. Sign in once with internet, and the app will open without it after that.
         </p>
         <button
           type="button"
@@ -465,7 +465,7 @@ function AppRouter() {
     clearRecovery,
     loadError,
   } = useAuth();
-  const isOnline = useOnlineStatus();
+  const { online: isOnline } = useNet();
   const [bootedOffline, setBootedOffline] = useState(() =>
     typeof navigator !== 'undefined' ? !navigator.onLine : false
   );
@@ -545,7 +545,8 @@ function AppRouter() {
     window.scrollTo(0, 0);
   }, []);
 
-  if (!isOnline && (bootedOffline || loading || Boolean(loadError))) {
+  // People who are signed in carry on with what this device has kept.
+  if (!isOnline && !loading && (loadError || (bootedOffline && !user))) {
     return (
       <OfflineFallbackScreen
         schoolName={schoolIdentity.name}

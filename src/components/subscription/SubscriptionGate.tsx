@@ -11,6 +11,7 @@ import {
 import { requireSupabase } from '../../lib/supabase';
 import { useAppSurface } from '../layout/Band';
 import { btnMain, btnPlain, textLink } from '../ui/buttons';
+import { EdubridgeLogo } from '../ui/EdubridgeLogo';
 import { Fold } from '../ui/Fold';
 import { PickFile } from '../ui/PickFile';
 import { Modal } from '../ui/Primitives';
@@ -203,6 +204,7 @@ function RenewalDetailsModal({
   return (
     <Modal open onClose={onClose} title={subscription.plan_status === 'trial' ? 'Pay for EduBridge' : 'Renew EduBridge'}>
       <div className="space-y-6">
+        <EdubridgeLogo className="h-9" />
         <section>
           <h3 className="text-lg font-bold">1. Pay by bank transfer</h3>
           <div className="mt-2 rounded-xl bg-slate-100 p-4">
@@ -405,6 +407,10 @@ export function SuspendedScreen() {
             Sign out
           </button>
         </div>
+        <p className="mt-8 flex items-center justify-center gap-2 text-sm text-slate-600">
+          Powered by
+          <EdubridgeLogo className="h-6" />
+        </p>
       </div>
 
       {showRenew && subscription && activeSchool && (

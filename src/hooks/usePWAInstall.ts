@@ -39,26 +39,6 @@ const checkStandalone = (): boolean => {
   );
 };
 
-export function useOnlineStatus(): boolean {
-  const [isOnline, setIsOnline] = useState<boolean>(() =>
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
-
-  useEffect(() => {
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
-
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-    return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-    };
-  }, []);
-
-  return isOnline;
-}
-
 // The browser fires `beforeinstallprompt` once, often before any component has
 // mounted (e.g. while the parent is still on the login screen). Capture it at
 // module load so it is never missed, and share it with every component.

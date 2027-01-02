@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Check, CheckCircle2, WifiOff } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Check, CheckCircle2, Clock } from 'lucide-react';
 import type { Student } from '../../types/database';
 import { Meter, PageBand, StickyAction, useIsDesktop } from '../layout/Band';
 import { Avatar, SearchInput } from '../ui/Primitives';
@@ -12,6 +12,8 @@ interface AttendanceRosterProps {
   notes: Record<string, string>;
   dirty: boolean;
   submitted: boolean;
+  /** Saved on this device but not yet in the school's records. */
+  waiting?: boolean;
   saving: boolean;
   onChangeMark: (studentId: string, next: AttendanceStatus) => void;
   onChangeNote: (studentId: string, note: string) => void;
@@ -38,6 +40,7 @@ export function AttendanceRoster({
   notes,
   dirty,
   submitted,
+  waiting = false,
   saving,
   onChangeMark,
   onChangeNote,
@@ -50,17 +53,6 @@ export function AttendanceRoster({
   const [noteFor, setNoteFor] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [onlyAway, setOnlyAway] = useState(false);
-  const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
-
-  useEffect(() => {
-    const update = () => setOnline(navigator.onLine);
-    window.addEventListener('online', update);
-    window.addEventListener('offline', update);
-    return () => {
-      window.removeEventListener('online', update);
-      window.removeEventListener('offline', update);
-    };
-  }, []);
 
   const total = students.length;
   const counts = countMarks(
@@ -108,20 +100,11 @@ export function AttendanceRoster({
         </div>
       </PageBand>
 
-      {!online && (
-        <div className="mb-4 flex items-start gap-3 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-950">
-          <WifiOff className="mt-0.5 h-5 w-5 shrink-0" />
-          <p>
-            <strong>No internet.</strong> You can go on marking. It stays on this phone until you can save.
-          </p>
-        </div>
-      )}
-
       {saved ? (
-        <div role="status" className="mb-4 rounded-2xl bg-emerald-50 p-4 text-emerald-900">
+        <div role="status" className={`mb-4 rounded-2xl p-4 ${waiting ? 'bg-amber-50 text-amber-950' : 'bg-emerald-50 text-emerald-900'}`}>
           <p className="flex items-center gap-2 text-base font-bold">
-            <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-700" />
-            {savedText}
+            {waiting ? <Clock className="h-5 w-5 shrink-0" /> : <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-700" />}
+            {waiting ? `Saved on this ${desktop ? 'computer' : 'phone'}, waiting to be sent` : savedText}
           </p>
           <p className="mt-0.5 text-sm">Tap a student to correct a mistake.</p>
           {savedAction && (

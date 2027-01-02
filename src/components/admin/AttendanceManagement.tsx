@@ -8,6 +8,11 @@ import { todayLine } from '../../lib/greeting';
 import { takeSearchHandoff } from '../../lib/searchHandoff';
 import { localIsoDate } from '../../lib/today';
 import { requireSupabase } from '../../lib/supabase';
+import { isOffline } from '../../lib/offline/net';
+import { isOfflineError } from '../../lib/offline/offlineFetch';
+import { attendanceId, keepSheet, waitingFor } from '../../lib/offline/outbox';
+import { canSaveDirectly, loadAttendanceSheet, type LoadedSheet } from '../../lib/offline/sheets';
+import { useWaiting } from '../../hooks/useOffline';
 import type { AttendanceRecord, SchoolClass, Student } from '../../types/database';
 import { Meter, SubPage, useIsDesktop } from '../layout/Band';
 import { Avatar, EmptyState, ErrorState, PageHeader, ResponsiveTable, SkeletonRows } from '../ui/Primitives';
@@ -37,6 +42,9 @@ export function AttendanceManagement({ onOpenStudent }: { onOpenStudent?: (stude
   const { activeSchool, user, currentTerm } = useAuth();
   const { notify } = useToast();
   const desktop = useIsDesktop();
+  const device = desktop ? 'computer' : 'phone';
+  const waiting = useWaiting(user?.id);
+  const sheetRef = useRef<LoadedSheet<AttendanceRecord> | null>(null);
 
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [selectedClassId, setSelectedClassId] = useState('');
@@ -87,6 +95,8 @@ export function AttendanceManagement({ onOpenStudent }: { onOpenStudent?: (stude
     if (list.length > 0 && !selectedClassId) setSelectedClassId(list[0].id);
   }, [activeSchool, selectedClassId]);
 
+  const registerWaiting = waiting.find((e) => e.id === attendanceId(selectedClassId, date));
+
   const loadDay = useCallback(async () => {
     if (!activeSchool) return;
     const rows = await fetchAllRows(() =>
@@ -96,7 +106,11 @@ export function AttendanceManagement({ onOpenStudent }: { onOpenStudent?: (stude
         .eq('school_id', activeSchool.id)
         .eq('attendance_date', date)
         .order('id')
-    );
+    ).catch((err) => {
+      // Without internet, a day that was never opened here starts empty.
+      if (isOfflineError(err)) return [];
+      throw err;
+    });
     setDateRows(rows as DayRecord[]);
   }, [activeSchool, date]);
 
@@ -159,32 +173,31 @@ export function AttendanceManagement({ onOpenStudent }: { onOpenStudent?: (stude
     setLoadError(null);
     try {
       const sb = requireSupabase();
-      const [studRes, attRes] = await Promise.all([
-        sb
-          .from('students')
-          .select('*')
-          .eq('school_id', activeSchool.id)
-          .eq('current_class_id', selectedClassId)
-          .eq('status', 'active')
-          .order('last_name'),
-        sb
-          .from('attendance')
-          .select('*')
-          .eq('school_id', activeSchool.id)
-          .eq('class_id', selectedClassId)
-          .eq('attendance_date', date),
-      ]);
+      const studRes = await sb
+        .from('students')
+        .select('*')
+        .eq('school_id', activeSchool.id)
+        .eq('current_class_id', selectedClassId)
+        .eq('status', 'active')
+        .order('last_name');
       if (studRes.error) throw studRes.error;
-      if (attRes.error) throw attRes.error;
-
       const studList = (studRes.data as Student[]) || [];
-      const existing = (attRes.data as AttendanceRecord[]) || [];
+      const sheet = await loadAttendanceSheet(activeSchool.id, selectedClassId, date, studList.map((s) => s.id));
+      if (!sheet.known && !isOffline()) throw new Error('Check your connection and try again.');
+      sheetRef.current = sheet;
+      const existing = sheet.rows;
       const map: Record<string, AttendanceStatus> = {};
       const noteMap: Record<string, string> = {};
       studList.forEach((s) => {
         const match = existing.find((a) => a.student_id === s.id);
         map[s.id] = match ? match.status : 'present';
         if (match?.remarks) noteMap[s.id] = match.remarks;
+      });
+
+      const kept = waitingFor(user?.id, attendanceId(selectedClassId, date));
+      kept?.rows.forEach((r) => {
+        map[r.student_id] = r.status as AttendanceStatus;
+        noteMap[r.student_id] = (r.remarks as string) || '';
       });
 
       let restored = false;
@@ -209,7 +222,7 @@ export function AttendanceManagement({ onOpenStudent }: { onOpenStudent?: (stude
       setNotes(noteMap);
       setDirty(restored);
       setNotifiedFlag(false);
-      setSubmittedFlag(existing.some((a) => a.is_submitted));
+      setSubmittedFlag(Boolean(kept) || existing.some((a) => a.is_submitted));
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to load attendance register.';
       setLoadError(msg);
@@ -217,7 +230,7 @@ export function AttendanceManagement({ onOpenStudent }: { onOpenStudent?: (stude
     } finally {
       setLoading(false);
     }
-  }, [activeSchool, date, notify, offlineKey, selectedClassId]);
+  }, [activeSchool, date, notify, offlineKey, registerWaiting?.rev, selectedClassId, user?.id]);
 
   const loadMonthly = useCallback(async () => {
     if (!activeSchool || !selectedClassId) return;
@@ -307,20 +320,49 @@ export function AttendanceManagement({ onOpenStudent }: { onOpenStudent?: (stude
 
   const handleSaveAttendance = async (notifyAbsentParents: boolean) => {
     if (!activeSchool || !selectedClassId || students.length === 0) return;
+    const rows = students.map((st) => ({
+      school_id: activeSchool.id,
+      student_id: st.id,
+      class_id: selectedClassId,
+      term_id: currentTerm?.id || null,
+      attendance_date: date,
+      status: marks[st.id] || 'present',
+      remarks: notes[st.id]?.trim() || null,
+      marked_by: user?.id || null,
+      is_submitted: true,
+    }));
+    const keepForLater = (alreadyTried: boolean) => {
+      if (!user) return false;
+      const cls = classes.find((c) => c.id === selectedClassId);
+      const kept = keepSheet({
+        id: attendanceId(selectedClassId, date),
+        kind: 'attendance',
+        userId: user.id,
+        label: `Attendance, ${cls ? `${cls.name} ${cls.arm}`.trim() : 'class'}, ${todayLine(null, new Date(`${date}T12:00:00`))}`,
+        names: Object.fromEntries(students.map((s) => [s.id, `${s.first_name} ${s.last_name}`])),
+        rows,
+        base: sheetRef.current?.base || {},
+        alreadyTried,
+      });
+      if (!kept) return false;
+      clearLocalDraft();
+      setSubmittedFlag(true);
+      setDirty(false);
+      notify(
+        'success',
+        `Saved on this ${device}`,
+        notifyAbsentParents
+          ? 'Parents have not been told yet. Do that when you have internet.'
+          : isOffline()
+          ? 'It goes to the school’s records by itself when you have internet.'
+          : 'Sending it now.'
+      );
+      return true;
+    };
+    if ((registerWaiting || !canSaveDirectly(sheetRef.current)) && keepForLater(false)) return;
     setSaving(true);
     try {
       const sb = requireSupabase();
-      const rows = students.map((st) => ({
-        school_id: activeSchool.id,
-        student_id: st.id,
-        class_id: selectedClassId,
-        term_id: currentTerm?.id || null,
-        attendance_date: date,
-        status: marks[st.id] || 'present',
-        remarks: notes[st.id]?.trim() || null,
-        marked_by: user?.id || null,
-        is_submitted: true,
-      }));
 
       const { error } = await sb.from('attendance').upsert(rows, { onConflict: 'student_id,attendance_date' });
       if (error) throw error;
@@ -355,6 +397,9 @@ export function AttendanceManagement({ onOpenStudent }: { onOpenStudent?: (stude
         }
       }
 
+      void loadAttendanceSheet(activeSchool.id, selectedClassId, date, students.map((s) => s.id)).then((sheet) => {
+        sheetRef.current = sheet;
+      });
       clearLocalDraft();
       setSubmittedFlag(true);
       setDirty(false);
@@ -365,21 +410,25 @@ export function AttendanceManagement({ onOpenStudent }: { onOpenStudent?: (stude
         notifyAbsentParents ? 'Parents of absent students have been told.' : undefined
       );
     } catch (err) {
+      if (isOfflineError(err) && keepForLater(true)) return;
       persistLocalDraft(marks, notes);
-      notify(
-        'error',
-        'Not saved yet',
-        'Your marks are kept on this phone. Try again when you have internet.'
-      );
+      notify('error', 'Not saved yet', `Your marks are kept on this ${device}. Try again in a little while.`);
     } finally {
       setSaving(false);
     }
   };
 
+  // Attendance that is still waiting on this device counts here too.
+  const dayRows = useMemo(() => {
+    const kept = waiting.filter((e) => e.kind === 'attendance' && e.id.endsWith(`:${date}`)).flatMap((e) => e.rows as unknown as DayRecord[]);
+    const ids = new Set(kept.map((r) => r.student_id));
+    return [...dateRows.filter((r) => !ids.has(r.student_id)), ...kept];
+  }, [date, dateRows, waiting]);
+
   const byClassOnDate = useMemo(() => {
     return classes.map((cls) => {
       const clsStudents = allStudents.filter((s) => s.current_class_id === cls.id);
-      const clsAtt = dateRows.filter((r) => r.class_id === cls.id);
+      const clsAtt = dayRows.filter((r) => r.class_id === cls.id);
       const present = clsAtt.filter((r) => r.status === 'present').length;
       const late = clsAtt.filter((r) => r.status === 'late').length;
       const excused = clsAtt.filter((r) => r.status === 'excused').length;
@@ -397,7 +446,7 @@ export function AttendanceManagement({ onOpenStudent }: { onOpenStudent?: (stude
         pct,
       };
     });
-  }, [allStudents, classes, dateRows]);
+  }, [allStudents, classes, dayRows]);
 
   const trendData = useMemo(() => {
     const byDay = new Map<string, { here: number; total: number }>();
@@ -437,7 +486,7 @@ export function AttendanceManagement({ onOpenStudent }: { onOpenStudent?: (stude
   useEffect(() => setRemindedAt(null), [date]);
 
   const absentCount = students.filter((st) => marks[st.id] === 'absent').length;
-  const canNotify = absentCount > 0 && !notifiedFlag;
+  const canNotify = absentCount > 0 && !notifiedFlag && !registerWaiting;
 
   const className = (c: SchoolClass) => `${c.name} ${c.arm}`.trim();
   const isToday = date === localIsoDate();
@@ -544,6 +593,7 @@ export function AttendanceManagement({ onOpenStudent }: { onOpenStudent?: (stude
             notes={notes}
             dirty={dirty}
             submitted={submittedFlag}
+            waiting={Boolean(registerWaiting)}
             saving={saving}
             onChangeMark={(studentId, next) => {
               const updated = { ...marks, [studentId]: next };

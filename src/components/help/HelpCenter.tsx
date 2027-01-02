@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { MessageCircle, PlayCircle } from 'lucide-react';
+import { EdubridgeLogo } from '../ui/EdubridgeLogo';
 import { useAuth } from '../../context/AuthContext';
 import { buildSupportWhatsAppUrl } from '../../lib/brand';
 import { getHelpById, getHelpForRole, type HelpArticle, type HelpRole } from '../../lib/helpContent';
@@ -107,6 +108,10 @@ export function HelpCenter({
             </button>
             {support}
           </div>
+          <p className="flex items-center justify-center gap-2 pt-2 text-sm text-slate-600">
+            Powered by
+            <EdubridgeLogo className="h-6" />
+          </p>
         </div>
       )}
     </Modal>

@@ -28,6 +28,7 @@ import { SubscriptionBanner } from '../subscription/SubscriptionGate';
 import { useToast } from '../ui/Toast';
 import { openSearch } from '../../lib/openSearch';
 import { BandContext, useAppSurface, type BandSlots } from './Band';
+import { OfflineStrip } from '../ui/OfflineStrip';
 import { VoiceFieldButton } from '../ui/VoiceFieldButton';
 
 export interface RemindersConfig {
@@ -723,6 +724,7 @@ export function AppShell({
           }}
         >
           <div className="mx-auto w-full max-w-[1440px]">
+            <OfflineStrip page={activeTab} />
             <InstallBanner />
             <SubscriptionBanner />
             {termMissing && termFixTab && activeTab !== termFixTab && (

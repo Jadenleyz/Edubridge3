@@ -231,6 +231,7 @@ export interface AttendanceRecord {
   period_label?: string | null;
   marked_by: string | null;
   is_submitted: boolean;
+  updated_at?: string;
   student?: Student;
 }
 
@@ -294,6 +295,7 @@ export interface StudentScore {
   remark: string | null;
   teacher_comment: string | null;
   is_submitted: boolean;
+  updated_at?: string;
   student?: Student;
   subject?: Subject;
 }

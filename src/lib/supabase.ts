@@ -1,4 +1,8 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { startNet } from './offline/net';
+import { offlineFetch } from './offline/offlineFetch';
+import { pruneStored } from './offline/readStore';
+import { keepSignedInOffline, sessionKey } from './offline/session';
 
 const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
 const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || '';
@@ -13,7 +17,7 @@ export const isSupabaseConfigured = Boolean(
 
 /** Announces successful writes so open screens can reload themselves. */
 const trackedFetch: typeof fetch = async (input, init) => {
-  const res = await fetch(input, init);
+  const res = await offlineFetch(input, init);
   const url = input instanceof Request ? input.url : String(input);
   const method = (init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
   const isWrite =
@@ -37,6 +41,14 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
       },
     })
   : null;
+
+export const supabaseSessionKey = isSupabaseConfigured ? sessionKey(supabaseUrl) : '';
+
+if (supabase && typeof window !== 'undefined') {
+  startNet(() => fetch(`${supabaseUrl}/auth/v1/health`, { headers: { apikey: supabaseAnonKey }, cache: 'no-store' }));
+  keepSignedInOffline(supabase, supabaseSessionKey);
+  window.setTimeout(() => void pruneStored(), 15_000);
+}
 
 export function requireSupabase(): SupabaseClient {
   if (!supabase) {

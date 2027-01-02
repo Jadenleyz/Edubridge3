@@ -12,12 +12,12 @@ import {
   Mail,
   RefreshCw,
   Search,
-  ShieldCheck,
   Trash2,
   UserPlus,
   X,
   XCircle,
 } from 'lucide-react';
+import { EdubridgeLogo } from '../ui/EdubridgeLogo';
 import { useAuth } from '../../context/AuthContext';
 import { downloadCsv, formatDate, formatNaira } from '../../lib/formatters';
 import {
@@ -130,10 +130,8 @@ function PlatformOwnerAuthScreen({ onBack }: { onBack: () => void }) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10">
       <div className="w-full max-w-md space-y-5 rounded-2xl border border-slate-200 bg-white p-6 sm:p-7">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand text-white">
-            <ShieldCheck className="h-5 w-5" />
-          </div>
+        <div className="space-y-4">
+          <EdubridgeLogo className="h-9" />
           <div>
             <h1 className="font-display text-lg font-bold text-slate-900">Platform owner</h1>
             <p className="text-xs text-slate-500">First-time setup or sign in to manage schools.</p>
@@ -684,10 +682,8 @@ export function PlatformOwnerPage({ onBack }: { onBack: () => void }) {
     <div className="min-h-screen bg-slate-50">
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3.5 py-3 sm:px-6">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand text-white">
-              <ShieldCheck className="h-4 w-4" />
-            </div>
+          <div className="flex items-center gap-4 min-w-0">
+            <EdubridgeLogo className="h-7 sm:h-8" />
             <div className="min-w-0">
               <h1 className="truncate font-display text-base font-bold text-slate-900">
                 Platform Owner

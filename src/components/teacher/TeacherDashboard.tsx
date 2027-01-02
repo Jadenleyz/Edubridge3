@@ -45,6 +45,18 @@ import {
   type ScoreDraftCell,
 } from '../../lib/scoreDrafts';
 import { requireSupabase } from '../../lib/supabase';
+import { isOffline } from '../../lib/offline/net';
+import { OFFLINE_CODE, isOfflineError } from '../../lib/offline/offlineFetch';
+import { attendanceId, keepSheet, rowValue, scoresId, waitingFor } from '../../lib/offline/outbox';
+import {
+  canSaveDirectly,
+  keepTeacherPages,
+  lessonsQuery,
+  loadAttendanceSheet,
+  loadScoreRows,
+  type LoadedSheet,
+} from '../../lib/offline/sheets';
+import { useNet, useWaiting } from '../../hooks/useOffline';
 import { localIsoDate } from '../../lib/today';
 import type {
   Announcement,
@@ -80,7 +92,7 @@ import { Chips } from '../ui/Chips';
 import { barIcon, btnMain, btnPlain, textLink } from '../ui/buttons';
 import { HomeGreeting, Meter, PageBand, StickyAction, useIsDesktop } from '../layout/Band';
 import { greetingFor, todayLine } from '../../lib/greeting';
-import { Avatar, ConfirmDialog, EmptyState, Modal, PageHeader, SkeletonRows, StatCard, StatusText } from '../ui/Primitives';
+import { Avatar, ConfirmDialog, EmptyState, ErrorState, Modal, PageHeader, SkeletonRows, StatCard, StatusText } from '../ui/Primitives';
 import { VoiceScoreEntry } from '../shared/VoiceScoreEntry';
 import { useToast } from '../ui/Toast';
 import { TeacherAssignmentsView, TeacherLessonsView } from './TeacherLessonsAndAssignments';
@@ -125,6 +137,9 @@ export function TeacherDashboard() {
   const { activeSchool, user, profile, settings, currentTerm } = useAuth();
   const { notify } = useToast();
   const desktop = useIsDesktop();
+  const device = desktop ? 'computer' : 'phone';
+  const { online } = useNet();
+  const waiting = useWaiting(user?.id);
 
   const [activeTab, setActiveTab] = useHashTab(TEACHER_TAB_IDS);
   const [teacher, setTeacher] = useState<Teacher | null>(null);
@@ -201,6 +216,9 @@ export function TeacherDashboard() {
   const [scoreSubjectId, setScoreSubjectId] = useState('');
   const [scoreDrafts, setScoreDrafts] = useState<Record<string, ScoreDraftCell>>({});
   const existingScoreIdsRef = useRef<Set<string>>(new Set());
+  /** What the database had when each sheet was opened. */
+  const attSheetRef = useRef<LoadedSheet<AttendanceRecord> | null>(null);
+  const scoreSheetRef = useRef<LoadedSheet<StudentScore> | null>(null);
   const [scoreDirty, setScoreDirty] = useState(false);
   const [tooHigh, setTooHigh] = useState<Record<string, string>>({});
   const [gradePickerOpen, setGradePickerOpen] = useState(false);
@@ -332,7 +350,8 @@ export function TeacherDashboard() {
             .in('class_id', classIds)
             .eq('attendance_date', today),
         ]);
-        if (stRes.error || attRes.error) setWorkspaceFailed(true);
+        // Without internet, today has usually not been opened yet. That is not a fault.
+        if (stRes.error || (attRes.error && attRes.error.code !== OFFLINE_CODE)) setWorkspaceFailed(true);
         loadedStudents = (stRes.data as Student[]) || [];
         const attRows = (attRes.data as Array<{ id: string; class_id: string }>) || [];
         loadedAttCount = attRows.length;
@@ -378,7 +397,8 @@ export function TeacherDashboard() {
               .in('class_id', classIds)
           : { data: [] };
 
-      if (taRes.error || formClsRes.error || examRes.error || ('error' in scoresCheckRes && scoresCheckRes.error)) {
+      const scoresError = 'error' in scoresCheckRes ? scoresCheckRes.error : null;
+      if (taRes.error || formClsRes.error || examRes.error || (scoresError && scoresError.code !== OFFLINE_CODE)) {
         setWorkspaceFailed(true);
       }
 
@@ -455,6 +475,16 @@ export function TeacherDashboard() {
         unmarkedAttClasses: computedUnmarked,
         incompleteScoreTasks: computedIncompleteScores,
       });
+
+      if (!isOffline()) {
+        void keepTeacherPages({
+          schoolId: activeSchool.id,
+          teacherId: tch.id,
+          date: localIsoDate(),
+          classIds,
+          scoreSheets: computedIncompleteScores,
+        });
+      }
     } finally {
       setLoading(false);
     }
@@ -468,6 +498,15 @@ export function TeacherDashboard() {
   useEffect(() => {
     loadTeacherWorkspace();
   }, [loadTeacherWorkspace]);
+
+  // Back online, or something kept here has now been sent: show what the school has.
+  const waitingCount = waiting.length;
+  const beforeRef = useRef({ online, waitingCount });
+  useEffect(() => {
+    const before = beforeRef.current;
+    beforeRef.current = { online, waitingCount };
+    if (online && (!before.online || waitingCount < before.waitingCount)) void loadTeacherWorkspace();
+  }, [loadTeacherWorkspace, online, waitingCount]);
 
   const previousTabRef = useRef(activeTab);
   useEffect(() => {
@@ -486,14 +525,7 @@ export function TeacherDashboard() {
     const dow = new Date().getDay();
     if (!activeSchool || !teacher || activeTab !== 'overview' || dow < 1 || dow > 5) return;
     let active = true;
-    void requireSupabase()
-      .from('timetable_slots')
-      .select('*, class:classes(id, name, arm), subject:subjects(id, name, code)')
-      .eq('school_id', activeSchool.id)
-      .eq('teacher_id', teacher.id)
-      .eq('day_of_week', dow)
-      .order('period_index')
-      .then(({ data }) => {
+    void lessonsQuery(activeSchool.id, teacher.id, dow).then(({ data }) => {
         if (active) setHomePeriods(((data as TimetableSlot[]) || []).filter((slot) => slot.status !== 'draft'));
       });
     return () => {
@@ -502,24 +534,27 @@ export function TeacherDashboard() {
   }, [activeSchool, activeTab, teacher]);
 
   // Load daily attendance marks for selected class + date
+  const attWaiting = waiting.find((e) => e.id === attendanceId(attClassId, attDate));
   useEffect(() => {
     if (!activeSchool || !attClassId) return;
+    let active = true;
     const loadAtt = async () => {
-      const sb = requireSupabase();
-      const { data } = await sb
-        .from('attendance')
-        .select('*')
-        .eq('school_id', activeSchool.id)
-        .eq('class_id', attClassId)
-        .eq('attendance_date', attDate);
-      const existing = (data as AttendanceRecord[]) || [];
       const classStuds = students.filter((s) => s.current_class_id === attClassId);
+      const sheet = await loadAttendanceSheet(activeSchool.id, attClassId, attDate, classStuds.map((s) => s.id));
+      if (!active) return;
+      attSheetRef.current = sheet;
+      const existing = sheet.rows;
       const map: Record<string, AttendanceStatus> = {};
       const noteMap: Record<string, string> = {};
       classStuds.forEach((s) => {
         const match = existing.find((a) => a.student_id === s.id);
         map[s.id] = match ? match.status : 'present';
         if (match?.remarks) noteMap[s.id] = match.remarks;
+      });
+      const kept = waitingFor(user?.id, attendanceId(attClassId, attDate));
+      kept?.rows.forEach((r) => {
+        map[r.student_id] = r.status as AttendanceStatus;
+        noteMap[r.student_id] = (r.remarks as string) || '';
       });
       let restored = false;
       if (attOfflineKey) {
@@ -540,10 +575,13 @@ export function TeacherDashboard() {
       setAttMarks(map);
       setAttNotes(noteMap);
       setAttDirty(restored);
-      setAttSubmitted(existing.some((a) => a.is_submitted));
+      setAttSubmitted(Boolean(kept) || existing.some((a) => a.is_submitted));
     };
     void loadAtt();
-  }, [activeSchool, attClassId, attDate, attOfflineKey, students]);
+    return () => {
+      active = false;
+    };
+  }, [activeSchool, attClassId, attDate, attOfflineKey, attWaiting?.rev, students, user?.id]);
 
   const teacherScoreDraftKey = useMemo(
     () =>
@@ -554,24 +592,24 @@ export function TeacherDashboard() {
   );
 
   // Load scores for selected exam + class + subject
+  const scoreWaiting = waiting.find((e) => e.id === scoresId(scoreExamId, scoreClassId, scoreSubjectId));
   useEffect(() => {
     if (!activeSchool || !scoreExamId || !scoreClassId || !scoreSubjectId) return;
+    let active = true;
     const loadSc = async () => {
-      const sb = requireSupabase();
-      const { data } = await sb
-        .from('student_scores')
-        .select('*')
-        .eq('school_id', activeSchool.id)
-        .eq('examination_id', scoreExamId)
-        .eq('class_id', scoreClassId)
-        .eq('subject_id', scoreSubjectId);
-      const existing = (data as StudentScore[]) || [];
-      existingScoreIdsRef.current = new Set(existing.map((s) => s.student_id));
       const classStuds = students.filter((s) => s.current_class_id === scoreClassId);
+      const sheet = await loadScoreRows(activeSchool.id, scoreExamId, scoreClassId, scoreSubjectId, classStuds.map((s) => s.id));
+      if (!active) return;
+      scoreSheetRef.current = sheet;
+      const existing = sheet.rows;
+      existingScoreIdsRef.current = new Set(existing.map((s) => s.student_id));
       const draft: Record<string, ScoreDraftCell> = {};
       classStuds.forEach((st) => {
         const match = existing.find((s) => s.student_id === st.id);
         draft[st.id] = match ? cellFromSaved(match) : { ca1: null, ca2: null, exam: null, locked: false };
+      });
+      waitingFor(user?.id, scoresId(scoreExamId, scoreClassId, scoreSubjectId))?.rows.forEach((r) => {
+        if (!draft[r.student_id]?.locked) draft[r.student_id] = cellFromSaved(r as unknown as StudentScore);
       });
       const localKey = `${scoreDraftStorageKey(activeSchool.id, scoreExamId, scoreClassId, scoreSubjectId)}:teacher`;
       const localEntry = loadLocalScoreDraftEntry(localKey);
@@ -588,8 +626,11 @@ export function TeacherDashboard() {
       setScoreDirty(restored);
       setTooHigh({});
     };
-    loadSc();
-  }, [activeSchool, scoreClassId, scoreExamId, scoreSubjectId, students]);
+    void loadSc();
+    return () => {
+      active = false;
+    };
+  }, [activeSchool, scoreClassId, scoreExamId, scoreSubjectId, scoreWaiting?.rev, students, user?.id]);
 
   const saveAttOffline = (nextMarks: Record<string, AttendanceStatus>, nextNotes: Record<string, string>) => {
     if (!attOfflineKey) return;
@@ -604,20 +645,43 @@ export function TeacherDashboard() {
     if (!activeSchool || !attClassId) return;
     const classStuds = students.filter((s) => s.current_class_id === attClassId);
     if (classStuds.length === 0) return;
+    const rows = classStuds.map((st) => ({
+      school_id: activeSchool.id,
+      student_id: st.id,
+      class_id: attClassId,
+      term_id: currentTerm?.id || null,
+      attendance_date: attDate,
+      status: attMarks[st.id] || 'present',
+      remarks: attNotes[st.id]?.trim() || null,
+      marked_by: user?.id || null,
+      is_submitted: submitFinal,
+    }));
+    const keepForLater = (alreadyTried: boolean) => {
+      if (!user) return false;
+      const cls = assignedClasses.find((c) => c.id === attClassId);
+      const kept = keepSheet({
+        id: attendanceId(attClassId, attDate),
+        kind: 'attendance',
+        userId: user.id,
+        label: `Attendance, ${cls ? `${cls.name} ${cls.arm}`.trim() : 'class'}, ${todayLine(null, new Date(`${attDate}T12:00:00`))}`,
+        names: Object.fromEntries(classStuds.map((s) => [s.id, `${s.first_name} ${s.last_name}`])),
+        rows,
+        base: attSheetRef.current?.base || {},
+        alreadyTried,
+      });
+      if (!kept) return false;
+      if (attOfflineKey) {
+        try { localStorage.removeItem(attOfflineKey); } catch { /* ignore */ }
+      }
+      setAttSubmitted(true);
+      setAttDirty(false);
+      notify('success', `Saved on this ${device}`, isOffline() ? 'It goes to the school by itself when you have internet.' : 'Sending it to the school now.');
+      return true;
+    };
+    if ((attWaiting || !canSaveDirectly(attSheetRef.current)) && keepForLater(false)) return;
     setSaving(true);
     try {
       const sb = requireSupabase();
-      const rows = classStuds.map((st) => ({
-        school_id: activeSchool.id,
-        student_id: st.id,
-        class_id: attClassId,
-        term_id: currentTerm?.id || null,
-        attendance_date: attDate,
-        status: attMarks[st.id] || 'present',
-        remarks: attNotes[st.id]?.trim() || null,
-        marked_by: user?.id || null,
-        is_submitted: submitFinal,
-      }));
       const { error } = await sb.from('attendance').upsert(rows, { onConflict: 'student_id,attendance_date' });
       if (error) throw error;
       if (attOfflineKey) {
@@ -626,10 +690,18 @@ export function TeacherDashboard() {
       setAttSubmitted(submitFinal);
       setAttDirty(false);
       invalidateCachePrefix(`${activeSchool.id}:teacher-ws`);
+      void loadAttendanceSheet(activeSchool.id, attClassId, attDate, classStuds.map((s) => s.id)).then((sheet) => {
+        attSheetRef.current = sheet;
+      });
       notify('success', 'Attendance saved');
     } catch (err) {
+      if (isOfflineError(err) && keepForLater(true)) return;
       saveAttOffline(attMarks, attNotes);
-      notify('error', 'Not sent yet', 'Your marks are kept on this phone. Try again when you have internet.');
+      if ((err as { code?: string })?.code === '42501') {
+        notify('error', 'Not saved', 'This attendance was already saved. Ask the school office to correct it.');
+      } else {
+        notify('error', 'Not sent yet', `Your marks are kept on this ${device}. Try again in a little while.`);
+      }
     } finally {
       setSaving(false);
     }
@@ -669,6 +741,7 @@ export function TeacherDashboard() {
     const classStuds = students.filter((s) => s.current_class_id === scoreClassId);
     if (classStuds.length === 0) return;
     setSaving(true);
+    let keepForLater: (alreadyTried: boolean) => boolean = () => false;
     try {
       const sb = requireSupabase();
       const rowsToUpsert = classStuds
@@ -706,6 +779,36 @@ export function TeacherDashboard() {
         )
         .map((st) => st.id);
 
+      keepForLater = (alreadyTried) => {
+        // Handing in is final, so it is only done while the school can confirm it.
+        if (!user || submitFinal) return false;
+        const before = new Map((scoreSheetRef.current?.rows || []).map((r) => [r.student_id, rowValue('scores', { ...r })]));
+        const kept = keepSheet({
+          id: scoresId(scoreExamId, scoreClassId, scoreSubjectId),
+          kind: 'scores',
+          userId: user.id,
+          label: `${activeSubjectLabel} scores, ${activeClassLabel}, ${activeExamLabel}`,
+          names: Object.fromEntries(classStuds.map((s) => [s.id, `${s.first_name} ${s.last_name}`])),
+          rows: rowsToUpsert.filter((r) => before.get(r.student_id) !== rowValue('scores', r)),
+          base: scoreSheetRef.current?.base || {},
+          alreadyTried,
+        });
+        if (!kept) return false;
+        if (teacherScoreDraftKey) clearLocalScoreDraft(teacherScoreDraftKey);
+        setScoreDirty(false);
+        notify(
+          'success',
+          `Saved on this ${device}`,
+          clearedExistingIds.length > 0
+            ? 'Scores you emptied are still in the school’s records. Only the school office can remove them.'
+            : isOffline()
+            ? 'They go to the school by themselves when you have internet.'
+            : 'Sending them to the school now.'
+        );
+        return true;
+      };
+      if (!submitFinal && (scoreWaiting || !canSaveDirectly(scoreSheetRef.current)) && keepForLater(false)) return;
+
       if (rowsToUpsert.length > 0) {
         const { error } = await sb
           .from('student_scores')
@@ -731,6 +834,9 @@ export function TeacherDashboard() {
       setScoreDirty(false);
       setSubmitScoresConfirmOpen(false);
       invalidateCachePrefix(`${activeSchool.id}:teacher-ws`);
+      void loadScoreRows(activeSchool.id, scoreExamId, scoreClassId, scoreSubjectId, classStuds.map((s) => s.id)).then((sheet) => {
+        scoreSheetRef.current = sheet;
+      });
       if (notRemoved > 0) {
         notify(
           'info',
@@ -752,7 +858,13 @@ export function TeacherDashboard() {
         });
       }
     } catch (err) {
-      notify('error', 'Scores not sent yet', 'They are kept on this phone. Try again when you have internet.');
+      if (isOfflineError(err)) {
+        if (keepForLater(true)) return;
+        setSubmitScoresConfirmOpen(false);
+        notify('error', submitFinal ? 'Not handed in yet' : 'Scores not sent yet', `You need internet to ${submitFinal ? 'hand in scores' : 'send them'}. They are safe on this ${device}.`);
+        return;
+      }
+      notify('error', 'Scores not sent yet', `They are kept on this ${device}. Try again in a little while.`);
     } finally {
       setSaving(false);
     }
@@ -781,6 +893,7 @@ export function TeacherDashboard() {
     const items: AttentionItem[] = [];
     const schoolDay = isValidSchoolDay(localIsoDate(), { start: currentTerm?.start_date, end: currentTerm?.end_date });
     for (const cls of schoolDay ? unmarkedAttClasses : []) {
+      if (waiting.some((e) => e.id === attendanceId(cls.id, localIsoDate()))) continue;
       items.push({
         key: `teacher-att:${cls.id}`,
         level: 'urgent',
@@ -790,7 +903,11 @@ export function TeacherDashboard() {
         tab: 'attendance',
       });
     }
-    for (const task of incompleteScoreTasks) {
+    for (const all of incompleteScoreTasks) {
+      const kept = waiting.find((e) => e.id === scoresId(all.examId, all.classId, all.subjectId));
+      const added = kept ? kept.rows.filter((r) => !kept.base[r.student_id]).length : 0;
+      const task = { ...all, missingCount: all.missingCount - added };
+      if (task.missingCount <= 0) continue;
       items.push({
         key: `teacher-score:${task.examId}:${task.classId}:${task.subjectId}`,
         level: 'soon',
@@ -801,7 +918,7 @@ export function TeacherDashboard() {
       });
     }
     return items;
-  }, [currentTerm?.end_date, currentTerm?.start_date, incompleteScoreTasks, unmarkedAttClasses]);
+  }, [currentTerm?.end_date, currentTerm?.start_date, incompleteScoreTasks, unmarkedAttClasses, waiting]);
 
   const { visible: visibleTeacherReminders, hiddenCount: hiddenTeacherRemindersCount } = useMemo(
     () => filterActiveAttention(allTeacherReminders, attentionRules),
@@ -902,6 +1019,8 @@ export function TeacherDashboard() {
   // One button at a time: save what was typed, then hand the scores in once they are saved.
   const scoreState = scoreDirty
     ? 'Not saved yet'
+    : scoreWaiting
+    ? 'Waiting to be sent'
     : handedIn > 0 && toHandIn === 0
     ? 'Handed in'
     : toHandIn > 0
@@ -912,7 +1031,7 @@ export function TeacherDashboard() {
       <Check className="h-5 w-5" />
       {saving ? 'Saving...' : 'Save scores'}
     </button>
-  ) : toHandIn > 0 ? (
+  ) : toHandIn > 0 && !scoreWaiting ? (
     <button type="button" disabled={saving} onClick={() => setSubmitScoresConfirmOpen(true)} className={btnMain}>
       <Send className="h-5 w-5" />
       Hand in scores
@@ -941,6 +1060,8 @@ export function TeacherDashboard() {
     >
       {loading ? (
         <SkeletonRows rows={6} cols={4} />
+      ) : !teacher && workspaceFailed ? (
+        <ErrorState message="Connect to the internet and try again." onRetry={() => void loadTeacherWorkspace()} />
       ) : !teacher ? (
         <EmptyState
           icon={GraduationCap}
@@ -1201,6 +1322,7 @@ export function TeacherDashboard() {
               notes={attNotes}
               dirty={attDirty}
               submitted={attSubmitted}
+              waiting={Boolean(attWaiting)}
               saving={saving}
               onChangeMark={(studentId, next) => {
                 setAttMarks((prev) => {

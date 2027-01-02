@@ -12,6 +12,7 @@ import { applyThemeConfig, persistAndApplyTheme } from '../../lib/brand';
 import { DEFAULT_THEME, loadCachedTheme } from '../../lib/themes';
 import { useAuth, useSchool } from '../../context/AuthContext';
 import { useToast } from '../ui/Toast';
+import { EdubridgeLogo } from '../ui/EdubridgeLogo';
 import { SchoolMark } from '../ui/SchoolMark';
 import { btnMain } from '../ui/buttons';
 import { useAppSurface } from '../layout/Band';
@@ -275,6 +276,10 @@ export function AuthPortal({
                   </button>
                 )}
               </div>
+              <p className="mt-6 flex items-center gap-2 text-sm text-slate-600">
+                Powered by
+                <EdubridgeLogo className="h-6" />
+              </p>
             </>
           )}
 

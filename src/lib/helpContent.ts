@@ -13,6 +13,22 @@ export interface HelpArticle {
 export const HELP_ARTICLES: HelpArticle[] = [
   // ---- ADMIN ----
   {
+    id: 'admin-offline',
+    role: 'admin',
+    title: 'Use the app without internet',
+    summary: 'Open your records, take attendance and enter scores. They are sent later.',
+    tab: 'attendance',
+    keywords: 'offline no network data internet connection sync waiting',
+    steps: [
+      'Sign in once with internet, and open the pages you use. They are then kept on that phone or computer.',
+      'Without internet, open the app as usual. A message at the top says you have no internet.',
+      'Take attendance or enter scores and tap save. They wait on your device.',
+      'When the internet is back, open the app. What you saved is sent by itself.',
+      'If someone else saved the same student meanwhile, the app asks you which one to keep.',
+      'Payments, messages, new students and everything else still need internet.',
+    ],
+  },
+  {
     id: 'admin-add-student',
     role: 'admin',
     title: 'Add a student',
@@ -241,6 +257,21 @@ export const HELP_ARTICLES: HelpArticle[] = [
       'Choose your class if you have more than one.',
       'Everyone starts as here. Tap a student who is not in school, then choose Absent, Late or Excused.',
       'Tap "Save attendance".',
+    ],
+  },
+  {
+    id: 'teacher-offline',
+    role: 'teacher',
+    title: 'Use the app without internet',
+    summary: 'Take attendance and enter scores. They are sent later.',
+    tab: 'attendance',
+    keywords: 'offline no network data internet connection sync waiting',
+    steps: [
+      'Sign in once with internet. Your classes, students and week are then kept on your phone.',
+      'Without internet, open the app as usual. A message at the top says you have no internet.',
+      'Take attendance or enter scores and tap save. They wait on your phone.',
+      'When the internet is back, open the app. What you saved is sent by itself.',
+      'Handing in scores, homework, lesson plans and messages still need internet.',
     ],
   },
   {

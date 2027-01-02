@@ -1,6 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { isSupabaseConfigured, supabase, supabaseSessionKey } from '../lib/supabase';
+import { isOffline } from '../lib/offline/net';
+import { waitingSheets } from '../lib/offline/outbox';
+import { clearStored } from '../lib/offline/readStore';
+import { forgetSession } from '../lib/offline/session';
 import { unregisterPush } from '../lib/push';
 import { persistAndApplyTheme, updateDocumentMeta } from '../lib/brand';
 import { clearAllCache } from '../lib/cache';
@@ -443,6 +447,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (event === 'INITIAL_SESSION') return;
 
+      // Signed out from another tab or by the school: leave nothing readable on the device.
+      if (event === 'SIGNED_OUT') void clearStored();
+
       setSession(nextSession);
       setUser(nextSession?.user ?? null);
 
@@ -527,8 +534,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async () => {
     if (!supabase) return;
+    const waiting = waitingSheets().filter((e) => e.userId === user?.id).length;
+    if (
+      waiting > 0 &&
+      !window.confirm(
+        `${waiting === 1 ? '1 thing you saved has' : `${waiting} things you saved have`} not been sent to the school yet. They stay on this device until you sign in here again. Sign out now?`
+      )
+    ) {
+      return;
+    }
     await unregisterPush();
-    await supabase.auth.signOut();
+    // Without internet the server cannot be told, but this device must still forget the sign-in.
+    if (!isOffline()) await supabase.auth.signOut().catch(() => undefined);
+    forgetSession(supabaseSessionKey);
+    await clearStored();
     clearAllCache();
     clearCachedSubscription();
     setSession(null);

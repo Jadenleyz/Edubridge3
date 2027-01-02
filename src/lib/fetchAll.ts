@@ -1,6 +1,6 @@
 export interface RangeQueryResult<T> {
   data: T[] | null;
-  error: { message: string } | null;
+  error: { message: string; code?: string } | null;
 }
 
 export interface RangeQueryable<T> {
@@ -19,7 +19,7 @@ export async function fetchAllRows<T>(
   const out: T[] = [];
   for (let from = 0; ; from += pageSize) {
     const { data, error } = await build().range(from, from + pageSize - 1);
-    if (error) throw new Error(error.message);
+    if (error) throw Object.assign(new Error(error.message), { code: error.code });
     const rows = data ?? [];
     out.push(...rows);
     if (rows.length < pageSize) break;

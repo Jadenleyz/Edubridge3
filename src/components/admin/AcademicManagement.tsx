@@ -20,6 +20,11 @@ import {
   type ScoreDraftCell,
 } from '../../lib/scoreDrafts';
 import { requireSupabase } from '../../lib/supabase';
+import { isOffline } from '../../lib/offline/net';
+import { isOfflineError } from '../../lib/offline/offlineFetch';
+import { keepSheet, rowValue, scoresId, waitingFor } from '../../lib/offline/outbox';
+import { canSaveDirectly, loadScoreRows, type LoadedSheet } from '../../lib/offline/sheets';
+import { useWaiting } from '../../hooks/useOffline';
 import type {
   AcademicSession,
   Examination,
@@ -82,6 +87,8 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
   const [classStudents, setClassStudents] = useState<Student[]>([]);
   const [scoreDrafts, setScoreDrafts] = useState<Record<string, ScoreDraftCell>>({});
   const existingScoreIdsRef = useRef<Set<string>>(new Set());
+  const sheetRef = useRef<LoadedSheet<StudentScore> | null>(null);
+  const waiting = useWaiting(user?.id);
   const [scoreDirty, setScoreDirty] = useState(false);
   /** What was typed in boxes that are over the limit, by `studentId:field`. */
   const [tooHigh, setTooHigh] = useState<Record<string, string>>({});
@@ -203,27 +210,21 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
     [activeSchool, scoreClassId, scoreExamId, scoreSubjectId]
   );
 
+  const scoreWaiting = waiting.find((e) => e.id === scoresId(scoreExamId, scoreClassId, scoreSubjectId));
   const loadScoreSheet = useCallback(async () => {
     if (!activeSchool || !scoreExamId || !scoreClassId || !scoreSubjectId) return;
     const sb = requireSupabase();
-    const [studRes, scRes] = await Promise.all([
-      sb
-        .from('students')
-        .select('*')
-        .eq('school_id', activeSchool.id)
-        .eq('current_class_id', scoreClassId)
-        .eq('status', 'active')
-        .order('last_name'),
-      sb
-        .from('student_scores')
-        .select('*')
-        .eq('school_id', activeSchool.id)
-        .eq('examination_id', scoreExamId)
-        .eq('class_id', scoreClassId)
-        .eq('subject_id', scoreSubjectId),
-    ]);
+    const studRes = await sb
+      .from('students')
+      .select('*')
+      .eq('school_id', activeSchool.id)
+      .eq('current_class_id', scoreClassId)
+      .eq('status', 'active')
+      .order('last_name');
     const stList = (studRes.data as Student[]) || [];
-    const existing = (scRes.data as StudentScore[]) || [];
+    const sheet = await loadScoreRows(activeSchool.id, scoreExamId, scoreClassId, scoreSubjectId, stList.map((s) => s.id));
+    sheetRef.current = sheet;
+    const existing = sheet.rows;
     existingScoreIdsRef.current = new Set(existing.map((s) => s.student_id));
 
     const draftMap: Record<string, ScoreDraftCell> = {};
@@ -232,6 +233,9 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
       draftMap[st.id] = found
         ? { ...cellFromSaved(found), locked: false }
         : { ca1: null, ca2: null, exam: null };
+    });
+    waitingFor(user?.id, scoresId(scoreExamId, scoreClassId, scoreSubjectId))?.rows.forEach((r) => {
+      draftMap[r.student_id] = { ...cellFromSaved(r as unknown as StudentScore), locked: false };
     });
 
     const localKey = scoreDraftStorageKey(activeSchool.id, scoreExamId, scoreClassId, scoreSubjectId);
@@ -251,7 +255,7 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
     setTooHigh({});
     setScoreDirty(restored);
     setDraftSavedAt(restored ? localEntry?.savedAt ?? Date.now() : null);
-  }, [activeSchool, scoreClassId, scoreExamId, scoreSubjectId]);
+  }, [activeSchool, scoreClassId, scoreExamId, scoreSubjectId, scoreWaiting?.rev, user?.id]);
 
   useEffect(() => {
     if (tab === 'scores') loadScoreSheet();
@@ -356,6 +360,7 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
       return;
     }
     setSaving(true);
+    let keepForLater: (alreadyTried: boolean) => boolean = () => false;
     try {
       const sb = requireSupabase();
       const rowsToUpsert = classStudents
@@ -386,6 +391,37 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
         .filter((st) => existingScoreIdsRef.current.has(st.id) && !hasAnyScore(scoreDrafts[st.id]))
         .map((st) => st.id);
 
+      keepForLater = (alreadyTried) => {
+        if (!user) return false;
+        const before = new Map((sheetRef.current?.rows || []).map((r) => [r.student_id, rowValue('scores', { ...r })]));
+        const kept = keepSheet({
+          id: scoresId(scoreExamId, scoreClassId, scoreSubjectId),
+          kind: 'scores',
+          userId: user.id,
+          label: `${selectedSubjectLabel} scores, ${selectedClassLabel}, ${selectedExamLabel}`,
+          names: Object.fromEntries(classStudents.map((s) => [s.id, `${s.first_name} ${s.last_name}`])),
+          rows: rowsToUpsert.filter((r) => before.get(r.student_id) !== rowValue('scores', r)),
+          base: sheetRef.current?.base || {},
+          alreadyTried,
+        });
+        if (!kept) return false;
+        if (currentDraftKey) clearLocalScoreDraft(currentDraftKey);
+        setScoreDirty(false);
+        setDraftSavedAt(null);
+        setSaveScoresConfirmOpen(false);
+        notify(
+          'success',
+          'Saved on this device',
+          clearedExistingIds.length > 0
+            ? 'Scores you emptied are still in the records. Empty them again when you have internet.'
+            : isOffline()
+            ? 'They go to the school’s records by themselves when you have internet.'
+            : 'Sending them now.'
+        );
+        return true;
+      };
+      if ((scoreWaiting || !canSaveDirectly(sheetRef.current)) && keepForLater(false)) return;
+
       if (rowsToUpsert.length > 0) {
         const { error } = await sb
           .from('student_scores')
@@ -405,6 +441,9 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
       }
 
       existingScoreIdsRef.current = new Set(rowsToUpsert.map((r) => r.student_id));
+      void loadScoreRows(activeSchool.id, scoreExamId, scoreClassId, scoreSubjectId, classStudents.map((s) => s.id)).then((sheet) => {
+        sheetRef.current = sheet;
+      });
       if (currentDraftKey) clearLocalScoreDraft(currentDraftKey);
       setScoreDirty(false);
       setDraftSavedAt(null);
@@ -415,6 +454,7 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
         `${rowsToUpsert.length} of ${classStudents.length} students have scores.`
       );
     } catch (err) {
+      if (isOfflineError(err) && keepForLater(true)) return;
       notify('error', 'Could not save the scores', err instanceof Error ? err.message : undefined);
     } finally {
       setSaving(false);
@@ -841,7 +881,7 @@ export function AcademicManagement({ onNavigate }: { onNavigate?: (tab: string) 
       onClick={() => (gradeSummary.missingCount > 0 ? setSaveScoresConfirmOpen(true) : void handleSaveScores())}
       className={btnMain}
     >
-      {saving ? 'Saving' : scoreDirty || gradeSummary.enteredCount === 0 ? 'Save scores' : 'Scores saved'}
+      {saving ? 'Saving' : scoreWaiting && !scoreDirty ? 'Waiting to be sent' : scoreDirty || gradeSummary.enteredCount === 0 ? 'Save scores' : 'Scores saved'}
     </button>
   );
   const printAll = (
